@@ -21,7 +21,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import dev.n2k02.updater.hasPendingUpdate
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,7 +52,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +60,10 @@ import androidx.compose.ui.unit.sp
 private enum class MainTab { HOME, CALLS, UPDATE, SETTINGS }
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        const val REQUEST_SETUP = 1
+        const val REQUEST_START = 2
+    }
     private lateinit var prefs: SharedPreferences
     private var revision by mutableIntStateOf(0)
     private var role by mutableStateOf(LinkService.ROLE_GATEWAY)
@@ -91,7 +93,7 @@ class MainActivity : ComponentActivity() {
         Favourites.init(this)
         LiveUpdater.init(this)
         handleOpenTab(intent)
-        setContent { PCLTheme { AppScreen() } }
+        setContent { PCLTheme { AppScreen(); PermissionsBlockedDialog() } }
         loadDevices()
         refresh()
     }
@@ -122,6 +124,38 @@ class MainActivity : ComponentActivity() {
         loadDevices()
         if (role == LinkService.ROLE_REMOTE) loadContacts()
         refresh()
+        val refused = permissions.filterNot { granted(it) }
+        when (PermissionOutcome.next(grantResults.isNotEmpty(),
+            refused.map { shouldShowRequestPermissionRationale(it) })) {
+            // Start was pressed: carry on without a second press.
+            PermissionOutcome.Next.CONTINUE -> if (requestCode == REQUEST_START) startLink()
+            PermissionOutcome.Next.OPEN_SETTINGS -> permissionsBlocked = true
+            PermissionOutcome.Next.ASK_AGAIN -> if (requestCode == REQUEST_START)
+                toast("PCL needs these permissions to connect. Press Start to try again")
+        }
+    }
+
+    /** Android no longer shows its dialog: only the app's settings page can grant them now. */
+    private var permissionsBlocked by mutableStateOf(false)
+
+    @Composable
+    private fun PermissionsBlockedDialog() {
+        if (!permissionsBlocked) return
+        AlertDialog(
+            onDismissRequest = { permissionsBlocked = false },
+            title = { Text("Permission needed") },
+            text = { Text("Android won't ask again. Open PCL's settings, tap Permissions and allow what PCL needs, then come back.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    permissionsBlocked = false
+                    runCatching {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", packageName, null)))
+                    }
+                }) { Text("Open settings") }
+            },
+            dismissButton = { TextButton(onClick = { permissionsBlocked = false }) { Text("Not now") } },
+        )
     }
 
     private fun corePerms(): List<String> {
@@ -143,7 +177,7 @@ class MainActivity : ComponentActivity() {
     private fun requestMissingPermissions() {
         val needed = corePerms() + if (role == LinkService.ROLE_GATEWAY) gatewayPerms() else emptyList()
         val missing = needed.distinct().filterNot { granted(it) }
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else refresh()
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), REQUEST_SETUP) else refresh()
     }
 
     private fun currentRole(): String = Hub.service?.takeIf { it.isActive }?.role ?: role
@@ -154,9 +188,8 @@ class MainActivity : ComponentActivity() {
         val missing = needed.filter { !granted(it) }
         if (missing.isNotEmpty()) {
             requestPermissions(
-                missing.distinct().filter { !granted(it) }.toTypedArray(), 2
+                missing.distinct().filter { !granted(it) }.toTypedArray(), REQUEST_START
             )
-            toast("Please allow the permissions, then press Start again")
             return
         }
         // Both roles need the other phone: the Remote connects to it, and the Gateway
@@ -292,7 +325,7 @@ class MainActivity : ComponentActivity() {
                 )
             },
             bottomBar = {
-                NavigationBar {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                     NavigationBarItem(selected = screen == MainTab.HOME, onClick = { screen = MainTab.HOME; showingPermissions = false }, icon = { Icon(Icons.Default.Hub, null) }, label = { Text("Home") })
                     NavigationBarItem(selected = screen != MainTab.HOME, onClick = { screen = MainTab.SETTINGS; showingPermissions = false }, icon = { dev.n2k02.updater.N2K02UpdateBadgedIcon(updateStatus) { Icon(Icons.Default.Settings, "Settings") } }, label = { Text("Settings") })
                     NavigationBarItem(
@@ -706,13 +739,5 @@ private fun SectionCard(title: String, subtitle: String, content: @Composable Co
 
 @Composable
 private fun PCLTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    val scheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(context)
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
     N2K02Theme(content = content)
 }

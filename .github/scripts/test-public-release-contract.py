@@ -57,7 +57,7 @@ class PublicReleaseContract(unittest.TestCase):
         build = (ROOT / '.github/workflows/build.yml').read_text()
         self.assertIn(
             "- name: Publish signed experimental APK to source PR release\n"
-            "        if: github.event_name == 'pull_request' && github.head_ref != 'experimental-dependency-validation-dec-2026'",
+            "        if: github.event_name == 'pull_request'",
             build,
         )
 

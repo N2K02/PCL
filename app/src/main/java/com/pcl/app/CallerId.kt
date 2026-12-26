@@ -58,6 +58,28 @@ object CallerId {
         return if (NUMBER.matches(c) && c.count(Char::isDigit) >= 5) c else ""
     }
 
+    /**
+     * A value from a real phone-number field (keypad, contact, call log or SIM state) that can be
+     * dialled, or "". Unlike [asNumber], which guesses from a label, it accepts the 3 and 4 digit
+     * service numbers that operators use. Codes with * or # are refused: they change SIM settings.
+     */
+    fun asDialable(value: String?): String {
+        val long = asNumber(value)
+        if (long.isNotEmpty()) return long
+        val c = clean(value).removePrefix("tel:").trim()
+        return if (SHORT_NUMBER.matches(c)) c.replace(" ", "").replace("-", "") else ""
+    }
+
+    private val SHORT_NUMBER = Regex("^[0-9](?:[ -]?[0-9]){2,3}$")
+
+    /** Two number fields for the same line; short service numbers must be identical. */
+    fun sameLine(first: String, second: String): Boolean {
+        val a = asDialable(first)
+        val b = asDialable(second)
+        if (a.isEmpty() || b.isEmpty()) return false
+        return if (a.length <= 4 || b.length <= 4) a == b else sameNumber(a, b)
+    }
+
     fun isPrivate(label: String?): Boolean = clean(label).lowercase(Locale.ROOT) in PRIVATE_LABELS
 
     /** True when the label is a generic placeholder or a withheld-number label, not a name. */
@@ -83,7 +105,7 @@ object CallerId {
     /** The only values allowed as primary caller information on every PCL screen. */
     fun display(name: String?, number: String?, fallback: String): String {
         val realName = asName(name)
-        val realNumber = asNumber(number).ifEmpty { asNumber(name) }
+        val realNumber = asDialable(number).ifEmpty { asNumber(name) }
         return when {
             realName.isNotEmpty() -> realName
             realNumber.isNotEmpty() -> realNumber
@@ -96,7 +118,7 @@ object CallerId {
      *  detail when both are genuine, without exposing placeholder values. */
     fun displayWithNumber(name: String?, number: String?, fallback: String): String {
         val realName = asName(name)
-        val realNumber = asNumber(number).ifEmpty { asNumber(name) }
+        val realNumber = asDialable(number).ifEmpty { asNumber(name) }
         return when {
             realName.isNotEmpty() && realNumber.isNotEmpty() -> "$realName ($realNumber)"
             else -> display(name, number, fallback)

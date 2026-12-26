@@ -36,6 +36,25 @@ class CallerIdTest {
         assertEquals("", CallerId.asNumber("1234"))
     }
 
+    @Test fun realNumberFieldsAcceptShortServiceNumbersButNeverSimCodes() {
+        for ((typed, dialled) in listOf("121" to "121", "8900" to "8900", "1 21" to "121", " 555 " to "555",
+                "tel:8900" to "8900", "+230 5123 4567" to "+230 5123 4567")) {
+            assertEquals(typed, dialled, CallerId.asDialable(typed))
+        }
+        for (value in listOf(null, "", "12", "*121#", "#31#", "*#06#", "121*", "Private number", "-", "+12", "12a")) {
+            assertEquals(value.orEmpty(), "", CallerId.asDialable(value))
+        }
+        assertEquals("8900", CallerId.display("-", "8900", "Incoming SIM call"))
+    }
+
+    @Test fun shortNumbersAreTheSameLineOnlyWhenIdentical() {
+        assertTrue(CallerId.sameLine("8900", "89 00"))
+        assertFalse(CallerId.sameLine("8900", "8901"))
+        assertFalse(CallerId.sameLine("8900", "+230 5123 8900"))
+        assertTrue(CallerId.sameLine("5123 4567", "+230 5123 4567"))
+        assertFalse(CallerId.sameLine("", ""))
+    }
+
     @Test fun placeholderContactNamesNeverBecomeIdentities() {
         for (name in listOf("-", "—", "–", "n/a", "null", "unknown", "Unknown caller",
                 "Unknown number", "Private number", "No caller ID", "Phone",
