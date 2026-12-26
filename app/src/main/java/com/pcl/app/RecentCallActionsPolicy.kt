@@ -19,7 +19,7 @@ internal object RecentCallActionsPolicy {
 
     fun availability(record: CallHistory.Record, connected: Boolean,
                      idle: Boolean, knownSimSlots: Set<Int> = emptySet()): Availability {
-        val hasNumber = CallerId.asNumber(record.number).isNotEmpty()
+        val hasNumber = CallerId.asDialable(record.number).isNotEmpty()
         val dial = hasNumber && connected && idle &&
             SimRecentsAnalytics.isSim(record)
         // Selecting a SIM must be explicit and supported by an active
@@ -58,7 +58,7 @@ internal object RecentCallActionsPolicy {
     }
 
     fun share(record: CallHistory.Record, lookedUpName: String?): String? {
-        val number = CallerId.asNumber(record.number).takeIf { it.isNotEmpty() } ?: return null
+        val number = CallerId.asDialable(record.number).takeIf { it.isNotEmpty() } ?: return null
         val name = CallerId.asName(record.name).ifEmpty { CallerId.asName(lookedUpName) }
         return if (name.isNotEmpty()) "$name\n$number" else number
     }

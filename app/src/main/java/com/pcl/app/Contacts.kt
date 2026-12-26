@@ -28,6 +28,9 @@ object ContactStore {
 
     fun digits(s: String): String = s.filter { it.isDigit() }
 
+    /** A saved number as the keypad types it: digits only, with a leading + kept. */
+    fun dialString(s: String): String = (if (s.trim().startsWith("+")) "+" else "") + digits(s)
+
     private fun clean(s: String): String =
         s.replace('|', ' ').replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim()
 

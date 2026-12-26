@@ -35,12 +35,12 @@ internal object SimCallLogMatch {
             "OUTGOING" -> setOf(OUTGOING)
             else -> return null
         }
-        val known = CallerId.asNumber(existingNumber)
+        val known = CallerId.asDialable(existingNumber)
         val matching = rows.filter { row ->
             val drift = abs(row.startedAtMs - startedAtMs)
-            val observed = CallerId.asNumber(row.number)
+            val observed = CallerId.asDialable(row.number)
             val compatible = known.isEmpty() ||
-                (observed.isNotEmpty() && CallerId.sameNumber(known, observed))
+                (observed.isNotEmpty() && CallerId.sameLine(known, observed))
             val thirdParty = row.phoneAccountComponent?.let {
                 it.contains("whatsapp", true) || it.contains("signal", true) ||
                     it.contains("telegram", true) || it.contains("messenger", true)
@@ -56,7 +56,7 @@ internal object SimCallLogMatch {
 
     fun details(entry: Entry): Details {
         val restricted = entry.presentation == PRESENTATION_RESTRICTED
-        val number = if (restricted) "" else CallerId.asNumber(entry.number)
+        val number = if (restricted) "" else CallerId.asDialable(entry.number)
         val name = if (restricted && number.isEmpty()) CallerId.PRIVATE
             else CallerId.asName(entry.name)
         return Details(number, name, restricted && number.isEmpty(),

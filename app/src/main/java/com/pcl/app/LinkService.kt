@@ -782,7 +782,7 @@ class LinkService : Service() {
         // Establish a generation before scheduling background provider reads.
         startWorker()
         if (role == ROLE_GATEWAY) registerPhoneReceiver()
-        else registerBluetoothDisconnectReceiver()
+        registerBluetoothDisconnectReceiver()
     }
 
     // ---------------------------------------------------------------- public actions (UI)
@@ -978,6 +978,8 @@ class LinkService : Service() {
         worker = Thread({ workerLoop(gen) }, "pcl-link").also { it.start() }
     }
 
+    private val retryWait = LinkRetryWait()
+
     private fun alive(gen: Int) = running && gen == generation
 
     private fun workerLoop(gen: Int) {
@@ -1010,11 +1012,12 @@ class LinkService : Service() {
             setConn(false, if (role == ROLE_GATEWAY) "Disconnected – waiting again…"
                 else "Disconnected – retrying in ${waitMs / 1000}s…")
             try {
-                Thread.sleep(waitMs)
+                // Bluetooth coming back, or the other phone in reach, ends the wait at once.
+                retryDelayMs = if (retryWait.await(waitMs)) 3_000L
+                    else (retryDelayMs * 2).coerceAtMost(30_000L)
             } catch (e: InterruptedException) {
                 break
             }
-            retryDelayMs = (retryDelayMs * 2).coerceAtMost(30_000L)
         }
     }
 
@@ -1170,6 +1173,17 @@ class LinkService : Service() {
         @SuppressLint("MissingPermission")
         @Suppress("DEPRECATION")
         override fun onReceive(context: Context, intent: Intent) {
+            if (running && !connected && LinkRetryWait.shouldRetryNow(
+                    bluetoothOn = intent.action == BluetoothAdapter.ACTION_STATE_CHANGED &&
+                        intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR) ==
+                        BluetoothAdapter.STATE_ON,
+                    connectedAddress = if (intent.action == BluetoothDevice.ACTION_ACL_CONNECTED)
+                        intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)?.address
+                        else null,
+                    peerAddress = deviceAddress)) {
+                retryWait.wake()
+                return
+            }
             val session = socket ?: return
             if (!running || role != ROLE_REMOTE || !connected) return
             val lost = when (intent.action) {
@@ -1197,6 +1211,7 @@ class LinkService : Service() {
     private fun registerBluetoothDisconnectReceiver() {
         val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED).apply {
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
         }
         try {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -1390,7 +1405,7 @@ class LinkService : Service() {
                 // Under SIM ambiguity, discard the uncertain tracker timeline.
                 if (callControlsRestricted && !wasRestricted) CallHistory.onLinkLost()
                 if (callState == CALL_RINGING && pendingCallCommand == null) callControlError = null
-                callNumber = CallerId.asNumber(p.getOrElse(2) { "" })
+                callNumber = CallerId.asDialable(p.getOrElse(2) { "" })
                 val receivedName = p.getOrElse(3) { "" }.trim()
                 // Generic dialer placeholders are not contact names. When the
                 // Gateway supplied a number, display that number on the Remote.
@@ -1430,7 +1445,7 @@ class LinkService : Service() {
                 val id = p.getOrNull(9).orEmpty()
                 if (direction !in setOf("INCOMING", "OUTGOING") ||
                     id != "${started}_${direction}") return
-                val number = CallerId.asNumber(p.getOrNull(2)?.let(::decodeText))
+                val number = CallerId.asDialable(p.getOrNull(2)?.let(::decodeText))
                 val name = p.getOrNull(3)?.let(::decodeText).orEmpty()
                 val withheld = p.getOrNull(4) == "1"
                 val slot = p.getOrNull(5)?.toIntOrNull()?.takeIf { it in 0..3 }
@@ -1788,12 +1803,18 @@ class LinkService : Service() {
         } else if (newState == CALL_OFFHOOK && previousState == CALL_IDLE) {
             simCallStartedMs = System.currentTimeMillis()
             callDirection = "OUTGOING"
+            // The number belongs to this call only if PCL asked for it moments ago.
+            if (!GatewayDialCarryover.belongsToNewCall(gatewayDialAt, SystemClock.elapsedRealtime())) {
+                callNumber = ""
+                callName = ""
+            }
+            gatewayDialAt = 0L
         } else if (newState == CALL_IDLE) {
             simCallStartedMs = 0L
             callDirection = ""
         }
-        val gotNumber = !num.isNullOrEmpty() && CallerId.asNumber(num) != callNumber
-        if (!num.isNullOrEmpty()) callNumber = CallerId.asNumber(num)
+        val gotNumber = !num.isNullOrEmpty() && CallerId.asDialable(num) != callNumber
+        if (!num.isNullOrEmpty()) callNumber = CallerId.asDialable(num)
         val changed = newState != previousState
         if (changed || callSimIdentity == null) refreshPhoneDetails(newState, callNumber)
         if (changed && newState == CALL_RINGING) callControlError = null
@@ -2109,8 +2130,13 @@ class LinkService : Service() {
             callControlError = "FAILED: Concurrent SIM calls must be handled on the Gateway"
             return
         }
-        val n = CallerId.asNumber(number)
+        val n = CallerId.asDialable(number)
         if (n.isEmpty()) { callControlError = "FAILED: Invalid SIM phone number"; return }
+        if (isEmergencyNumber(n)) {
+            // Android opens the dialer instead of calling, so the Remote would wait for nothing.
+            callControlError = "FAILED: Dial emergency numbers on the Gateway phone itself"
+            return
+        }
         if (!has(Manifest.permission.CALL_PHONE)) {
             callControlError = "FAILED: Phone permission missing on Gateway"
             return
@@ -2137,6 +2163,7 @@ class LinkService : Service() {
             val previousName = callName
             val previousDirection = callDirection
             callNumber = n
+            gatewayDialAt = SystemClock.elapsedRealtime()
             // Contact and SIM provider lookups must not block the Bluetooth reader.
             // Once the call starts, refreshPhoneDetails() fills in the contact name.
             callName = ""
@@ -2145,6 +2172,7 @@ class LinkService : Service() {
                 getSystemService(TelecomManager::class.java)!!
                     .placeCall(Uri.fromParts("tel", n, null), extras)
             } catch (e: Exception) {
+                gatewayDialAt = 0L
                 callNumber = previousNumber
                 callName = previousName
                 callDirection = previousDirection
@@ -2157,6 +2185,15 @@ class LinkService : Service() {
             Hub.log("SIM dial failed: ${e.javaClass.simpleName}")
         }
     }
+
+    /** When this Gateway last asked Android to dial for the Remote. */
+    @Volatile private var gatewayDialAt = 0L
+
+    private fun isEmergencyNumber(number: String): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= 29)
+            getSystemService(TelephonyManager::class.java)?.isEmergencyNumber(number) == true
+        else @Suppress("DEPRECATION") android.telephony.PhoneNumberUtils.isEmergencyNumber(number)
+    }.getOrDefault(false)
 
     private fun lookupName(number: String): String {
         if (!has(Manifest.permission.READ_CONTACTS)) return ""
@@ -2345,9 +2382,11 @@ class LinkService : Service() {
                 ?.apply { acquire(RemoteRingDeadline.MAX_RING_MS + 1_000L) }
         }.onFailure { Hub.log("Could not keep Remote alert handling awake") }
         trafficHandler.postDelayed(remoteRingCheck, deadline.nextCheckIn(now))
+        val ringerMode = getSystemService(AudioManager::class.java)?.ringerMode
+            ?: AudioManager.RINGER_MODE_NORMAL
         try {
             if (ringtone == null) {
-                val r = RingtoneManager.getRingtone(
+                val r = if (!RemoteAlertPolicy.rings(ringerMode)) null else RingtoneManager.getRingtone(
                     this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 )
                 if (r != null && Build.VERSION.SDK_INT >= 28) r.isLooping = true
@@ -2358,8 +2397,21 @@ class LinkService : Service() {
             Hub.log("Ringtone error: ${e.message}")
         }
         try {
-            vibrator()?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 800), 0))
+            if (RemoteAlertPolicy.vibrates(ringerMode)) vibrateLikeACall()
         } catch (e: Exception) {
+        }
+    }
+
+    /** Marked as a ringtone, so Do Not Disturb and the phone's vibration settings apply. */
+    @Suppress("DEPRECATION")
+    private fun vibrateLikeACall() {
+        val pattern = VibrationEffect.createWaveform(longArrayOf(0, 800, 800), 0)
+        if (Build.VERSION.SDK_INT >= 33) {
+            vibrator()?.vibrate(pattern, android.os.VibrationAttributes.createForUsage(
+                android.os.VibrationAttributes.USAGE_RINGTONE))
+        } else {
+            vibrator()?.vibrate(pattern, android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
         }
     }
 
@@ -2556,7 +2608,7 @@ class LinkService : Service() {
             nm.cancel(ID_INCOMING)
             return
         }
-        val n = Notification.Builder(this, CH_CALLS)
+        val builder = Notification.Builder(this, CH_CALLS)
             .setSmallIcon(com.pcl.app.R.drawable.ic_stat_app)
             .setContentTitle("Incoming call")
             .setContentText(display())
@@ -2564,9 +2616,18 @@ class LinkService : Service() {
             .setOngoing(true)
             .setContentIntent(openCallsPi())
             .setFullScreenIntent(incomingCallPi(), true)
-            .addAction(action(android.R.drawable.ic_menu_close_clear_cancel, "Reject", actionPi(ACTION_REJECT, 11)))
-            .addAction(action(android.R.drawable.sym_action_call, "Answer", actionPi(ACTION_ANSWER, 12)))
-            .build()
+        val reject = actionPi(ACTION_REJECT, 11)
+        val answer = actionPi(ACTION_ANSWER, 12)
+        if (Build.VERSION.SDK_INT >= 31) {
+            // Android's own call layout: a large Decline and Answer that never collapse.
+            builder.setContentText("Incoming call on the Gateway").setStyle(Notification.CallStyle.forIncomingCall(
+                android.app.Person.Builder().setName(display().ifBlank { "Incoming call" }).setImportant(true).build(),
+                reject, answer))
+        } else {
+            builder.addAction(action(android.R.drawable.ic_menu_close_clear_cancel, "Reject", reject))
+                .addAction(action(android.R.drawable.sym_action_call, "Answer", answer))
+        }
+        val n = builder.build()
         try {
             nm.notify(ID_INCOMING, n)
         } catch (e: Exception) {

@@ -37,7 +37,7 @@ internal object PendingSimEnrichment {
             val j = arr.optJSONObject(i) ?: return@mapNotNull null
             Entry(
                 j.optLong("at"), j.optString("flow"),
-                CallerId.asNumber(j.optString("n")),
+                CallerId.asDialable(j.optString("n")),
                 CallerId.asName(j.optString("name")).ifEmpty {
                     if (j.optBoolean("private")) CallerId.PRIVATE else ""
                 },

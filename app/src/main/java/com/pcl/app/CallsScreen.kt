@@ -386,6 +386,13 @@ private fun KeypadPane(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val favourites by Favourites.list.collectAsState()
+    val history by CallHistory.records.collectAsState()
+    // Learned on this phone from the calls it has seen; worked out again when the keypad opens.
+    val likely = remember(history, names, favourites) {
+        CallPredictor.likelyNext(history, System.currentTimeMillis()).map { guess ->
+            Contact(names.exact(guess.number)?.name ?: guess.name, guess.number)
+        }
+    }
 
     // Key tones like a phone's dial pad, only when the ringer is on.
     val tones = remember { runCatching { ToneGenerator(AudioManager.STREAM_DTMF, 60) }.getOrNull() }
@@ -407,13 +414,13 @@ private fun KeypadPane(
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             // Top area: favourites when nothing is typed, otherwise matching contacts.
             Box(Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.BottomCenter) {
-                if (number.isEmpty() && favourites.isNotEmpty()) {
-                    FavouriteStrip(favourites) { c -> onNumber(c.number) }
+                if (number.isEmpty() && (likely.isNotEmpty() || favourites.isNotEmpty())) {
+                    FavouriteStrip(likely, favourites) { c -> onNumber(ContactStore.dialString(c.number)) }
                 } else if (suggestions.isNotEmpty()) {
                     Column(Modifier.fillMaxWidth()) {
                         suggestions.forEach { c ->
                             Row(
-                                Modifier.fillMaxWidth().clickable { onNumber(ContactStore.digits(c.number).let { d -> if (c.number.trim().startsWith("+")) "+$d" else d }) }
+                                Modifier.fillMaxWidth().clickable { onNumber(ContactStore.dialString(c.number)) }
                                     .padding(horizontal = 4.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -492,7 +499,7 @@ private fun KeypadPane(
                         Spacer(Modifier.size(key))
                         FilledTonalIconButton(
                             onClick = { actions.simCall(number, name) },
-                            enabled = ui.connected && CallerId.asNumber(number).isNotEmpty() &&
+                            enabled = ui.connected && CallerId.asDialable(number).isNotEmpty() &&
                                 ui.callState == LinkService.CALL_IDLE,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = CallGreen, contentColor = Color.White),
                             modifier = Modifier.size(key),
@@ -530,9 +537,15 @@ private fun DialKey(digit: String, letters: String, size: androidx.compose.ui.un
 }
 
 @Composable
-private fun FavouriteStrip(favourites: List<Contact>, onPick: (Contact) -> Unit) {
+private fun FavouriteStrip(likely: List<Contact>, saved: List<Contact>, onPick: (Contact) -> Unit) {
+    val likelyKeys = likely.map { Favourites.key(it.number) }.toSet()
+    val favourites = likely + saved.filterNot { Favourites.key(it.number) in likelyKeys }
     Column(Modifier.fillMaxWidth()) {
-        Text("Favourites", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(when {
+            likely.isEmpty() -> "Favourites"
+            favourites.size > likely.size -> "Likely now and favourites"
+            else -> "Likely now, learned from your calls"
+        }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(6.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(favourites, key = { Favourites.key(it.number) }) { c ->
@@ -593,11 +606,10 @@ private fun RecentsPane(ui: CallsUi, actions: CallsActions, names: NameBook, onE
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
-            Row(Modifier.fillMaxWidth()) {
-                SimRecentsAnalytics.Filter.entries.forEach { choice ->
-                    TextButton(onClick = { simFilter = choice.name }, modifier = Modifier.weight(1f)) {
-                        Text(choice.title, maxLines = 1)
-                    }
+            LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SimRecentsAnalytics.Filter.entries, key = { it.name }) { choice ->
+                    FilterChip(selected = choice == selectedFilter, onClick = { simFilter = choice.name },
+                        label = { Text(choice.title, maxLines = 1) })
                 }
             }
         }
@@ -813,7 +825,7 @@ private fun PersonRow(
     onEdit: (String) -> Unit,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
-    val canCall = ui.connected && CallerId.asNumber(number).isNotEmpty() &&
+    val canCall = ui.connected && CallerId.asDialable(number).isNotEmpty() &&
         ui.callState == LinkService.CALL_IDLE
     val favourite = Favourites.list.collectAsState().value.any { Favourites.key(it.number) == Favourites.key(number) }
     Column(

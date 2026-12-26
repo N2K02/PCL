@@ -109,7 +109,7 @@ object CallHistory {
     /** Legacy data may contain "-", "Unknown number" or call-app placeholders.
      *  Canonicalize on both load and write so they never leak back into Recents. */
     internal fun normalize(record: Record): Record {
-        val number = CallerId.asNumber(record.number).ifEmpty {
+        val number = CallerId.asDialable(record.number).ifEmpty {
             CallerId.asNumber(record.name)
         }
         val name = CallerId.asName(record.name).ifEmpty {
@@ -252,7 +252,7 @@ object CallHistory {
     /** The Remote asked the Gateway to dial: remembered because Android may not report the number. */
     @Synchronized
     fun onDialRequested(number: String, name: String) {
-        lastDialNumber = CallerId.asNumber(number)
+        lastDialNumber = CallerId.asDialable(number)
         lastDialName = CallerId.asName(name)
         lastDialAt = System.currentTimeMillis()
     }
@@ -274,7 +274,7 @@ object CallHistory {
         val indices = rows.indices.filter { index ->
             val row = rows[index]
             row.type == Type.MISSED && row.at == missed.at &&
-                CallerId.asNumber(row.number) == CallerId.asNumber(missed.number) &&
+                CallerId.asDialable(row.number) == CallerId.asDialable(missed.number) &&
                 row.simSlot == missed.simSlot
         }
         if (indices.size != 1) return false
@@ -323,7 +323,7 @@ object CallHistory {
     ): Record? {
         // Late SIM metadata is accepted only through the verified, unique CALL_LOGGED ACK path.
         if (!recovery.shouldTrack(state)) return null
-        val verifiedNumber = CallerId.asNumber(number)
+        val verifiedNumber = CallerId.asDialable(number)
         val verifiedName = CallerId.asName(name).ifEmpty {
             if (verifiedNumber.isEmpty() && CallerId.isPrivate(name)) CallerId.PRIVATE
             else ""
