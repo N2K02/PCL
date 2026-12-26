@@ -88,9 +88,10 @@ class IncomingCallActivity : ComponentActivity() {
 
     /** One request per tap; the buttons come back if the Gateway refuses. */
     private fun submit(request: () -> Unit) {
-        if (submitted) return
-        submitted = true
-        request()
+        if (!submitted) {
+            submitted = true
+            request()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

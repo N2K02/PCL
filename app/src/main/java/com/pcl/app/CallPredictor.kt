@@ -41,7 +41,7 @@ internal object CallPredictor {
             val hoursAgo = (now - newest.at) / HOUR_MS
             when (newest.type) {
                 // Not called back yet: matters most in the first hours.
-                CallHistory.Type.MISSED -> if (hoursAgo < 24) score += 1.5 * 0.5.pow(hoursAgo / 6.0)
+                CallHistory.Type.MISSED -> if (hoursAgo < 24) score += 5.0 * 0.5.pow(hoursAgo / 6.0)
                 // Just talked: a second call straight away is rare.
                 CallHistory.Type.INCOMING, CallHistory.Type.OUTGOING ->
                     if (newest.durationSec > 0 && hoursAgo < 0.5) score *= 0.3

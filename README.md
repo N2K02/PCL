@@ -60,7 +60,8 @@ PCL needs Android 8.0 or newer. It never needs the microphone.
 
 The Remote has a **Calls** tab next to Home, laid out like a phone's dialer:
 
-- **Keypad.** A dial pad with key tones (when the ringer is on) and haptics. Hold **0** for **+**, tap ⌫ to delete and hold it to clear, and long-press the number to paste one. Typing on the keys also searches contacts by name, like a phone's smart dial: 5‑6‑2 finds "Joan". Below the keys: **SIM call** (through the Gateway's SIM).
+- **Keypad.** A dial pad with key tones (when the ringer is on) and haptics. Hold **0** for **+**, tap ⌫ to delete and hold it to clear, and long-press the number to paste one. Typing on the keys also searches contacts by name, like a phone's smart dial: 5‑6‑2 finds "Joan". Below the keys: **SIM call** (through the Gateway's SIM). Three- and four-digit service numbers can be dialled; codes with `*` or `#` can't. Emergency numbers are refused: call those directly on a phone with a SIM.
+- **Likely now.** Above the keypad, PCL suggests who you probably want to call next. It learns from the SIM calls it has seen: who you call often, at this time of day, and missed callers nobody has called back. The guess is worked out on the phone and nothing is sent anywhere. PCL never calls by itself.
 - **Recents.** SIM calls on the Gateway, grouped by day: incoming, outgoing (with talk time), missed and declined. Missed calls show as a badge on the Calls icon until you open Recents. The list stays on the Remote only; **Clear** empties it.
 - **Contacts.** Search the synced contacts, sync again, and star **favourites**. Favourites appear at the top of Contacts and above the keypad.
 - Tap a call in **Recents** to reveal Favourite, Edit, Copy, Share, Delete and verified SIM-selection actions; the phone icon calls immediately. Tap a person in **Contacts** for Favourite and Edit.
