@@ -84,10 +84,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +98,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import dev.n2k02.theme.N2K02TouchFeedback
 
 /** What the Calls tab shows. Read from [LinkService] by MainActivity on every refresh. */
 class CallsUi(
@@ -382,7 +381,6 @@ private fun KeypadPane(
     number: String,
     onNumber: (String) -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val favourites by Favourites.list.collectAsState()
@@ -400,7 +398,6 @@ private fun KeypadPane(
     val audio = remember { context.getSystemService(AudioManager::class.java) }
 
     fun press(key: String) {
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (audio?.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
             toneFor(key)?.let { tone -> runCatching { tones?.startTone(tone, 120) } }
         }
@@ -437,26 +434,29 @@ private fun KeypadPane(
             }
 
             // The number, with the contact it belongs to. Long-press to paste.
-            Text(
-                if (number.isEmpty()) "Enter a number" else formatNumber(number),
-                style = when {
-                    number.isEmpty() -> MaterialTheme.typography.headlineSmall
-                    number.length <= 12 -> MaterialTheme.typography.displaySmall
-                    number.length <= 16 -> MaterialTheme.typography.headlineLarge
-                    else -> MaterialTheme.typography.headlineSmall
-                },
-                color = if (number.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().combinedClickable(
-                    onClick = {},
-                    onLongClick = {
-                        val pasted = clipboard.getText()?.text.orEmpty()
-                            .filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
-                        if (pasted.isNotEmpty()) onNumber(pasted.take(32))
+            // A plain tap does nothing here, so it stays still.
+            N2K02TouchFeedback(enabled = false) {
+                Text(
+                    if (number.isEmpty()) "Enter a number" else formatNumber(number),
+                    style = when {
+                        number.isEmpty() -> MaterialTheme.typography.headlineSmall
+                        number.length <= 12 -> MaterialTheme.typography.displaySmall
+                        number.length <= 16 -> MaterialTheme.typography.headlineLarge
+                        else -> MaterialTheme.typography.headlineSmall
                     },
-                ).padding(top = 8.dp),
-            )
+                    color = if (number.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            val pasted = clipboard.getText()?.text.orEmpty()
+                                .filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+                            if (pasted.isNotEmpty()) onNumber(pasted.take(32))
+                        },
+                    ).padding(top = 8.dp),
+                )
+            }
             Text(
                 when {
                     name.isNotEmpty() -> name
@@ -507,8 +507,8 @@ private fun KeypadPane(
                         Box(
                             Modifier.size(key).clip(CircleShape).combinedClickable(
                                 enabled = number.isNotEmpty(),
-                                onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onNumber(number.dropLast(1)) },
-                                onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onNumber("") },
+                                onClick = { onNumber(number.dropLast(1)) },
+                                onLongClick = { onNumber("") },
                             ),
                             contentAlignment = Alignment.Center,
                         ) {
