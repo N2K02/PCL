@@ -30,6 +30,7 @@ class UpdaterVersionContractTest {
     @Test fun compactBaselineAcceptsLaterNumericVersionsButNotLegacyOrDynamicVersions() {
         assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.39\")"))
         assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.49\")"))
+        assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.52\")"))
         assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.2.0\")"))
         assertFalse(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.38\")"))
         assertFalse(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.+\")"))
