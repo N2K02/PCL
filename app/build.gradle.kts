@@ -1,6 +1,6 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 // Release builds get their version from CI (-PappVersion=1.x). Local builds default to 0.1,
@@ -67,13 +67,13 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
-    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3:1.3.0")
+    implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
@@ -81,14 +81,44 @@ dependencies {
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.20")
-        implementation("dev.n2k02:updater:0.1.49")
+    implementation("dev.n2k02:theme:0.1.21")
+        implementation("dev.n2k02:updater:0.1.52")
     testImplementation("junit:junit:4.13.2")
 }
 
  
 // Shared updater compatibility contract: every Android build must use a pinned
 // dev.n2k02:updater version >= 0.1.19. This task is also available standalone.
+val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3RuntimeAbi") {
+    group = "verification"
+    description = "Fail the build if Material 3's compile and runtime versions diverge"
+    doLast {
+        val expected = "1.6.0-alpha03"
+        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.52")
+        listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
+            val resolvedModules = configurations.getByName(configurationName)
+                .incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }
+            val selectedVersions = resolvedModules
+                .filter { it.group == "androidx.compose.material3" && it.name == "material3" }
+                .map { it.version }
+                .distinct()
+            check(selectedVersions == listOf(expected)) {
+                "$configurationName resolved Material 3 $selectedVersions instead of $expected; " +
+                    "this can crash ModalBottomSheet with NoSuchMethodError."
+            }
+            sharedPins.forEach { (name, pin) ->
+                val versions = resolvedModules.filter { it.group == "dev.n2k02" && it.name == name }
+                    .map { it.version }.distinct()
+                check(versions == listOf(pin)) {
+                    "$configurationName resolved dev.n2k02:$name $versions instead of $pin"
+                }
+            }
+        }
+        println("Compose Material 3 compile/runtime ABI verified at $expected; shared pins $sharedPins")
+    }
+}
+
 val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
     group = "verification"
     description = "Reject missing, dynamic, or outdated shared Android updater dependencies"
@@ -117,4 +147,5 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 // preBuild precedes both release and debug APK builds; check covers verification.
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
+    dependsOn(verifyComposeMaterial3RuntimeAbi)
 }
