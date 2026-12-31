@@ -14,11 +14,6 @@ import android.widget.Filterable
 import android.widget.TextView
 import java.io.File
 
-data class Contact(val name: String, val number: String) {
-    /** What appears inside the dial box after picking a suggestion. */
-    fun label(): String = if (name.isEmpty()) number else "$number  ·  $name"
-}
-
 /**
  * Contacts for the dial box: the phone's own contacts plus the list synced
  * from the gateway phone (saved to a file so it works offline).
@@ -65,20 +60,9 @@ object ContactStore {
         return out
     }
 
-    /** Serialize for sending over Bluetooth: "name\tnumber\n" lines, chunked. */
-    fun toChunks(list: List<Contact>, maxChars: Int = 12000): List<String> {
-        val chunks = ArrayList<String>()
-        val sb = StringBuilder()
-        for (c in list) {
-            sb.append(clean(c.name)).append('\t').append(clean(c.number)).append('\n')
-            if (sb.length >= maxChars) {
-                chunks.add(sb.toString())
-                sb.setLength(0)
-            }
-        }
-        if (sb.isNotEmpty()) chunks.add(sb.toString())
-        return chunks
-    }
+    /** Serialize for sending over Bluetooth, rejecting an oversized snapshot before transmission. */
+    fun toChunks(list: List<Contact>, maxChars: Int = 12000): List<String>? =
+        ContactPayload.chunks(list, maxChars)
 
     /** Short fingerprint of serialized contacts, so the phones can tell whether a resync is needed. */
     fun fingerprint(data: String): String =
@@ -86,14 +70,7 @@ object ContactStore {
             .digest(data.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-    fun parse(data: String): List<Contact> =
-        data.split('\n').mapNotNull { line ->
-            val i = line.indexOf('\t')
-            if (i < 0) null else {
-                val num = line.substring(i + 1).trim()
-                if (digits(num).isEmpty()) null else Contact(line.substring(0, i).trim(), num)
-            }
-        }
+    fun parse(data: String): List<Contact> = ContactPayload.parse(data)
 
     /** True only after the complete contacts snapshot was atomically committed. */
     fun saveSynced(ctx: Context, data: String): Boolean {

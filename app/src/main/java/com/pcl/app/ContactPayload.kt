@@ -1,0 +1,168 @@
+package com.pcl.app
+
+import java.security.MessageDigest
+
+data class Contact(val name: String, val number: String) {
+    /** What appears inside the dial box after picking a suggestion. */
+    fun label(): String = if (name.isEmpty()) number else "$number  ·  $name"
+}
+
+/** Wire snapshot limits shared by both sender and receiver. */
+internal object ContactPayload {
+    const val MAX_CHARS = 8_000_000
+    private const val PREFIX = "CONTACTS|"
+
+    private fun clean(s: String): String =
+        s.replace('|', ' ').replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim()
+
+    fun chunks(list: List<Contact>, maxChars: Int = 12000): List<String>? {
+        require(maxChars in 1..12000)
+        val result = ArrayList<String>()
+        val current = StringBuilder()
+        var total = 0
+        for (contact in list) {
+            if (contact.name.length > WireFrame.MAX_FRAME || contact.number.length > WireFrame.MAX_FRAME) return null
+            val line = clean(contact.name) + "\t" + clean(contact.number) + "\n"
+            // Keep the same serialized rows/fingerprint; chunk boundaries may vary.
+            if (line.length > MAX_CHARS - total) return null
+            total += line.length
+            if (current.isNotEmpty() && current.length + line.length > maxChars) {
+                result += current.toString()
+                current.setLength(0)
+            }
+            // Most rows are bounded by the conservative 12K UTF-16 chunk size.
+            // Validate an exceptional long row against its actual UTF-8 frame length.
+            if (line.length > maxChars) {
+                if (WireFrame.encode(PREFIX + line) == null) return null
+                result += line
+            } else {
+                current.append(line)
+            }
+        }
+        if (current.isNotEmpty()) result += current.toString()
+        return result
+    }
+
+    fun fingerprint(chunks: List<String>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (chunk in chunks) digest.update(chunk.toByteArray(Charsets.UTF_8))
+        return hex(digest.digest())
+    }
+
+    private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+
+    fun frames(chunks: List<String>, count: Int): List<ByteArray>? {
+        val frames = ArrayList<ByteArray>(chunks.size + 4)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var total = 0
+        for (chunk in chunks) {
+            if (chunk.length > MAX_CHARS - total) return null
+            total += chunk.length
+            val frame = WireFrame.encode(PREFIX + chunk) ?: return null
+            digest.update(frame, PREFIX.length, frame.size - PREFIX.length)
+            frames += frame
+        }
+        // Bind the checksum to the exact outgoing bytes, not a previous address-book read.
+        frames.add(0, WireFrame.encode("CONTACTS_BEGIN")!!)
+        frames.add(0, WireFrame.encode("CONTACTS_HASH|${hex(digest.digest())}|$count")!!)
+        frames += WireFrame.encode("CONTACTS_END")!!
+        frames += WireFrame.encode("CONTACTS_RESULT|OK|$count")!!
+        return frames
+    }
+
+    // LF-only splitting preserves the saved TSV format. Do not materialize every
+    // line or a second digits-only string, and avoid building Contact objects
+    // just to count the already verified snapshot.
+    private inline fun rows(data: String, row: (Int, Int, Int) -> Unit) {
+        var start = 0
+        while (start < data.length) {
+            val end = data.indexOf('\n', start).let { if (it < 0) data.length else it }
+            var split = start
+            while (split < end && data[split] != '\t') split++
+            if (split < end) {
+                var i = split + 1
+                while (i < end && !data[i].isDigit()) i++
+                if (i < end) row(start, split, end)
+            }
+            start = end + 1
+        }
+    }
+
+    fun parse(data: String): List<Contact> = buildList {
+        rows(data) { start, split, end ->
+            add(Contact(data.substring(start, split).trim(), data.substring(split + 1, end).trim()))
+        }
+    }
+
+    fun count(data: String): Int {
+        var n = 0
+        rows(data) { _, _, _ -> n++ }
+        return n
+    }
+}
+
+
+/** One active transfer per socket; stale completion never releases a replacement. */
+internal class ContactTransferGate {
+    class Lease internal constructor(internal val owner: Any)
+    private var active: Lease? = null
+
+    @Synchronized fun claim(owner: Any): Lease? {
+        if (active?.owner === owner) return null
+        return Lease(owner).also { active = it }
+    }
+    @Synchronized fun owns(lease: Lease): Boolean = active === lease
+    @Synchronized fun finish(lease: Lease) {
+        if (active === lease) active = null
+    }
+    @Synchronized fun clear(owner: Any) {
+        if (active?.owner === owner) active = null
+    }
+    @Synchronized fun busy(owner: Any): Boolean = active?.owner === owner
+}
+
+/** Bind each received snapshot to the checksum offered immediately before BEGIN. */
+internal class ContactReceiveSnapshot {
+    data class Completed(val data: String?, val hash: String?)
+    private var offered: String? = null
+    private var receivingHash: String? = null
+    private var buffer: StringBuilder? = null
+
+    fun offer(hash: String): Boolean {
+        offered = hash.takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) }
+        return offered != null
+    }
+    fun begin() {
+        receivingHash = offered
+        buffer = StringBuilder()
+    }
+    fun append(chunk: String): Boolean {
+        val current = buffer ?: return true
+        if (chunk.length > ContactPayload.MAX_CHARS - current.length) {
+            buffer = null
+            return false
+        }
+        current.append(chunk)
+        return true
+    }
+    fun end(): Completed {
+        val result = Completed(buffer?.toString(), receivingHash)
+        buffer = null
+        receivingHash = null
+        return result
+    }
+    fun clear() {
+        offered = null
+        receivingHash = null
+        buffer = null
+    }
+}
+
+/** Keep urgent call commands schedulable between contact batches. */
+internal class ContactFrameCursor(frames: List<ByteArray>) {
+    private val iterator = frames.iterator()
+    fun hasNext(): Boolean = iterator.hasNext()
+    fun writeBatch(write: (ByteArray) -> Unit) {
+        repeat(2) { if (iterator.hasNext()) write(iterator.next()) }
+    }
+}

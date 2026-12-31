@@ -105,8 +105,6 @@ class LinkService : Service() {
         private const val PHONE_STATE_RECHECK_MS = 500L
         /** Remote: a SIM call connecting this soon after this phone asked to dial is this phone's. */
         private const val DIAL_WINDOW_MS = 60_000L
-        /** Upper bound for a contact sync in characters; protects memory from a misbehaving peer. */
-        private const val MAX_CONTACT_CHARS = 8_000_000
 
         /** Restarts the link with the saved role and phone, if the user left it running. */
         fun startSaved(context: Context, reason: String) {
@@ -659,8 +657,6 @@ class LinkService : Service() {
     /** Remote: the current SIM call was answered or placed on the Gateway, so this phone stays quiet. */
     @Volatile var simCallOnGateway = false
         private set
-    private var contactBuf: StringBuilder? = null
-    private var expectedContactHash: String? = null
 
     val isActive: Boolean get() = running
 
@@ -869,10 +865,13 @@ class LinkService : Service() {
     fun syncContacts() {
         if (role == ROLE_GATEWAY) {
             sendContacts()
-        } else if (!connected) {
-            Hub.log("Contact sync unavailable: Bluetooth is disconnected")
+        } else if (!connected || !helloReceived || peerProtocol != Protocol.VERSION) {
+            Hub.log("Contact sync unavailable: Bluetooth handshake is incomplete")
         } else {
-            send("SYNC_CONTACTS")
+            val w = writer ?: return
+            // A manual retry is still possible if a previous request never completed.
+            w.contactRequestGate.claim(w)
+            sendFor(w, "SYNC_CONTACTS")
             Hub.log("Requested contact sync from Gateway")
         }
     }
@@ -1118,17 +1117,14 @@ class LinkService : Service() {
                 sendCallState()
                 sendContactsFingerprint()
             }
-            val input = DataInputStream(BufferedInputStream(s.inputStream, 16384))
+            val input = FrameReader(DataInputStream(BufferedInputStream(s.inputStream, 16384)))
+            val contactSnapshot = ContactReceiveSnapshot()
             while (alive(gen) && connected && socket === s) {
-                val type = input.readUnsignedByte()
-                val len = input.readInt()
-                if (len < 0 || len > Protocol.MAX_FRAME) throw IOException("bad data from peer")
-                val data = ByteArray(len)
-                input.readFully(data)
+                input.read()
                 if (!alive(gen) || !connected || socket !== s) break
-                rxTotal.addAndGet(len.toLong() + 5L)
-                when (type) {
-                    Protocol.TYPE_CMD -> handleCommand(String(data, Charsets.UTF_8), w, gen)
+                rxTotal.addAndGet(input.length.toLong() + 5L)
+                when (input.type) {
+                    Protocol.TYPE_CMD -> handleCommand(input.command(), w, gen, contactSnapshot)
                 }
             }
         } finally {
@@ -1144,8 +1140,8 @@ class LinkService : Service() {
                 if (role == ROLE_GATEWAY) releaseGatewayAudioRoute()
                 gatewayAvailableAudioRoutes = emptySet()
                 gatewayAudioRoute = "UNKNOWN"
-                contactBuf = null
-                expectedContactHash = null
+                w.contactSendGate.clear(w)
+                w.contactRequestGate.clear(w)
                 helloReceived = false
                 peerSupportsQueryIds = false
                 if (role == ROLE_REMOTE) {
@@ -1297,14 +1293,18 @@ class LinkService : Service() {
         Hub.log("Stopped")
     }
 
-    private fun send(vararg parts: String) {
+    private fun send(vararg parts: String) = sendFor(null, *parts)
+
+    private fun sendFor(expectedWriter: FrameWriter?, vararg parts: String) {
         val w = writer
+        if (expectedWriter != null && w !== expectedWriter) return
         if (w == null) {
             Hub.log("Not connected – command not sent")
             return
         }
         val msg = parts.joinToString("|") { it.replace('|', '/') }
-        if (msg.toByteArray(Charsets.UTF_8).size > Protocol.MAX_FRAME) {
+        val payload = WireFrame.encode(msg)
+        if (payload == null) {
             // The peer would drop the whole link on an oversized frame.
             Hub.log("Not sent: ${parts.firstOrNull()} message is too large")
             return
@@ -1314,8 +1314,7 @@ class LinkService : Service() {
                 // Never write commands to a replaced session's old socket.
                 if (writer !== w || !connected && !msg.startsWith("HELLO|")) return@execute
                 try {
-                    w.writeCmd(msg)
-                    txTotal.addAndGet(msg.toByteArray(Charsets.UTF_8).size.toLong() + 5L)
+                    txTotal.addAndGet(w.writeCmd(payload))
                 } catch (e: Exception) {
                     Hub.log("Send failed: ${e.javaClass.simpleName}")
                     // An old writer must not close the new Bluetooth session.
@@ -1326,10 +1325,10 @@ class LinkService : Service() {
         }
     }
 
-    private fun handleCommand(msg: String, sessionWriter: FrameWriter, sessionGeneration: Int) {
+    private fun handleCommand(msg: String, sessionWriter: FrameWriter, sessionGeneration: Int, contactSnapshot: ContactReceiveSnapshot) {
         // A previously blocked reader must never mutate the newly connected session.
         if (!running || !connected || writer !== sessionWriter || generation != sessionGeneration) return
-        val p = msg.split("|")
+        val p = WireFrame.commandParts(msg)
         val cmd = p[0]
         val arg1 = p.getOrElse(1) { "" }
         // Strict SIM-only allowlist; reject unsupported and wrong-role commands.
@@ -1576,30 +1575,26 @@ class LinkService : Service() {
             }
             // contacts: gateway -> remote
             "CONTACTS_HASH" -> {
-                expectedContactHash = arg1.takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) }
+                if (!contactSnapshot.offer(arg1)) return
                 val have = Prefs.of(this).getString(Prefs.CONTACTS_HASH, null)
-                if (have == arg1) {
+                if (have.equals(arg1, ignoreCase = true)) {
                     Hub.log("Contacts are up to date with the Gateway")
-                } else {
-                    send("SYNC_CONTACTS")
+                } else if (sessionWriter.contactRequestGate.claim(sessionWriter) != null) {
+                    sendFor(sessionWriter, "SYNC_CONTACTS")
                     Hub.log("Gateway contacts changed; syncing ${p.getOrElse(2) { "" }} contacts")
                 }
             }
-            "CONTACTS_BEGIN" -> contactBuf = StringBuilder()
+            "CONTACTS_BEGIN" -> {
+                sessionWriter.contactRequestGate.claim(sessionWriter)
+                contactSnapshot.begin()
+            }
             "CONTACTS" -> {
-                val buf = contactBuf
-                val chunk = msg.substringAfter('|')
-                if (buf != null && buf.length + chunk.length > MAX_CONTACT_CHARS) {
-                    contactBuf = null
-                    Hub.log("Contact sync stopped: the list is too large")
-                } else {
-                    buf?.append(chunk)
-                }
+                val chunk = if (p.size > 1) arg1 else msg
+                if (!contactSnapshot.append(chunk)) Hub.log("Contact sync stopped: the list is too large")
             }
             "CONTACTS_END" -> {
-                val data = contactBuf?.toString()
-                contactBuf = null
-                val expectedHash = expectedContactHash
+                val (data, expectedHash) = contactSnapshot.end()
+                sessionWriter.contactRequestGate.clear(sessionWriter)
                 if (data == null) {
                     Hub.log("Contact synchronization incomplete; existing contacts retained")
                 } else if (expectedHash == null) {
@@ -1610,7 +1605,7 @@ class LinkService : Service() {
                     // books. Never block the socket reader while persisting contacts.
                     try {
                         contactsExecutor.execute {
-                            if (!running || generation != session || role != ROLE_REMOTE) return@execute
+                            if (!running || generation != session || role != ROLE_REMOTE || writer !== sessionWriter || !connected) return@execute
                             val hash = ContactStore.fingerprint(data)
                             if (!hash.equals(expectedHash, ignoreCase = true)) {
                                 Hub.log("Contact synchronization checksum mismatch; existing contacts retained")
@@ -1618,7 +1613,7 @@ class LinkService : Service() {
                                 // Commit the fingerprint only after the full contact file.
                                 if (Prefs.of(this).edit().putString(Prefs.CONTACTS_HASH, hash).commit()) {
                                     Hub.contactsVersion++
-                                    Hub.log("Received ${ContactStore.parse(data).size} contacts from gateway")
+                                    Hub.log("Received ${ContactPayload.count(data)} contacts from gateway")
                                 } else {
                                     Hub.log("Contact snapshot saved; fingerprint update deferred")
                                 }
@@ -1632,7 +1627,10 @@ class LinkService : Service() {
             "CONTACTS_RESULT" -> {
                 val detail = p.drop(2).joinToString("|")
                 if (arg1 == "OK") Hub.log("Gateway contact sync completed: $detail contacts sent")
-                else Hub.log("Contact sync failed: $detail")
+                else {
+                    sessionWriter.contactRequestGate.clear(sessionWriter)
+                    Hub.log("Contact sync failed: $detail")
+                }
             }
             else -> Hub.log("Unknown command: $cmd")
         }
@@ -2461,9 +2459,10 @@ class LinkService : Service() {
         try {
             contactsExecutor.execute {
                 val list = ContactStore.readDevice(this)
-                val data = ContactStore.toChunks(list).joinToString("")
-                if (running && gen == generation && writer === w) {
-                    send("CONTACTS_HASH", ContactStore.fingerprint(data), list.size.toString())
+                val chunks = ContactStore.toChunks(list)
+                if (running && gen == generation && writer === w && !w.contactSendGate.busy(w)) {
+                    if (chunks == null) sendFor(w, "CONTACTS_RESULT", "FAILED", "Contact snapshot exceeds protocol limit")
+                    else sendFor(w, "CONTACTS_HASH", ContactPayload.fingerprint(chunks), list.size.toString())
                 }
             }
         } catch (_: RejectedExecutionException) { /* Quitting. */ }
@@ -2472,47 +2471,56 @@ class LinkService : Service() {
     /** Gateway: send the full contact list (on request from the Remote). */
     private fun sendContacts() {
         val w = writer
-        if (w == null || !connected) {
-            Hub.log("Contact sync unavailable: Bluetooth is disconnected")
+        if (w == null || !connected || !helloReceived || peerProtocol != Protocol.VERSION) {
+            Hub.log("Contact sync unavailable: Bluetooth handshake is incomplete")
             return
         }
         if (!has(Manifest.permission.READ_CONTACTS)) {
-            send("CONTACTS_RESULT", "FAILED", "Contacts permission is not granted on Gateway")
+            sendFor(w, "CONTACTS_RESULT", "FAILED", "Contacts permission is not granted on Gateway")
             return
         }
         val gen = generation
+        val lease = w.contactSendGate.claim(w) ?: return
         try {
             contactsExecutor.execute {
                 val list = ContactStore.readDevice(this)
-                val frames = listOf("CONTACTS_BEGIN") +
-                    ContactStore.toChunks(list).map { "CONTACTS|$it" } +
-                    listOf("CONTACTS_END", "CONTACTS_RESULT|OK|${list.size}")
-                if (!running || gen != generation || writer !== w) return@execute
+                val frames = ContactStore.toChunks(list)?.let { ContactPayload.frames(it, list.size) }
+                if (!running || gen != generation || writer !== w || !w.contactSendGate.owns(lease)) {
+                    w.contactSendGate.finish(lease)
+                    return@execute
+                }
+                if (frames == null) {
+                    w.contactSendGate.finish(lease)
+                    sendFor(w, "CONTACTS_RESULT", "FAILED", "Contact snapshot exceeds protocol limit")
+                    return@execute
+                }
                 // Yield the serial writer after two frames; urgent ANSWER, REJECT,
                 // HANGUP and DIAL requests can be queued between contact batches.
-                val cursor = frames.iterator()
+                val cursor = ContactFrameCursor(frames)
                 val sender = object : Runnable {
                     override fun run() {
-                        if (!running || gen != generation || writer !== w) return
+                        if (!running || gen != generation || writer !== w || !w.contactSendGate.owns(lease)) {
+                            w.contactSendGate.finish(lease)
+                            return
+                        }
                         try {
-                            repeat(2) {
-                                if (!cursor.hasNext()) return@repeat
-                                val frame = cursor.next()
-                                w.writeCmd(frame)
-                                txTotal.addAndGet(frame.toByteArray(Charsets.UTF_8).size.toLong() + 5L)
-                            }
+                            cursor.writeBatch { frame -> txTotal.addAndGet(w.writeCmd(frame)) }
                             if (cursor.hasNext()) io.execute(this)
-                            else Hub.log("Sent ${list.size} contacts to Remote")
+                            else {
+                                w.contactSendGate.finish(lease)
+                                Hub.log("Sent ${list.size} contacts to Remote")
+                            }
                         } catch (e: Exception) {
+                            w.contactSendGate.finish(lease)
                             Hub.log("Contact sync failed: ${e.javaClass.simpleName}")
                             if (writer === w) closeSocket()
                         }
                     }
                 }
                 try { io.execute(sender) }
-                catch (_: RejectedExecutionException) { /* Quitting. */ }
+                catch (_: RejectedExecutionException) { w.contactSendGate.finish(lease) /* Quitting. */ }
             }
-        } catch (_: RejectedExecutionException) { /* Quitting. */ }
+        } catch (_: RejectedExecutionException) { w.contactSendGate.finish(lease) /* Quitting. */ }
     }
 
     // ---------------------------------------------------------------- notifications

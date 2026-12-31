@@ -2,9 +2,6 @@ package com.pcl.app
 
 import android.os.Handler
 import android.os.Looper
-import java.io.BufferedOutputStream
-import java.io.DataOutputStream
-import java.io.OutputStream
 import java.util.UUID
 
 /**
@@ -15,8 +12,8 @@ import java.util.UUID
 object Protocol {
     val SERVICE_UUID: UUID = UUID.fromString("7a1e5d2c-3b4f-4c8a-9e61-2f5d8c0b9a41")
     const val SERVICE_NAME = "PCL"
-    const val TYPE_CMD = 1
-    const val MAX_FRAME = 64 * 1024
+    const val TYPE_CMD = WireFrame.TYPE_CMD
+    const val MAX_FRAME = WireFrame.MAX_FRAME
 
     /**
      * Bumped whenever the phones start exchanging new messages, and sent in HELLO so mismatched
@@ -71,23 +68,6 @@ internal object CallControlProtocol {
         "ANSWER", "DIAL", "DIAL_SIM" -> state == LinkService.CALL_OFFHOOK
         "REJECT", "HANGUP" -> state == LinkService.CALL_IDLE
         else -> false
-    }
-}
-
-class FrameWriter(stream: OutputStream) {
-    private val out = DataOutputStream(BufferedOutputStream(stream, 8192))
-
-    @Synchronized
-    fun writeCmd(cmd: String) {
-        val b = cmd.toByteArray(Charsets.UTF_8)
-        writeFrame(Protocol.TYPE_CMD, b, b.size)
-    }
-
-    private fun writeFrame(type: Int, b: ByteArray, len: Int) {
-        out.writeByte(type)
-        out.writeInt(len)
-        out.write(b, 0, len)
-        out.flush()
     }
 }
 
