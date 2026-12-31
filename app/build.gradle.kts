@@ -15,7 +15,6 @@ val appVersionCode = appVersion.split(".").let { (major, minor) ->
 
 android {
     ndkVersion = "28.2.13676358"
-    if (providers.gradleProperty("nativeReleaseTest").orNull == "true") testBuildType = "release"
     sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/nativeAppJni").get().asFile)
     namespace = "com.pcl.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -23,7 +22,6 @@ android {
     defaultConfig {
         applicationId = "com.pcl.app"
         minSdk = 26
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 37
         versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: appVersionCode
         versionName = appVersion + ((findProperty("appVersionSuffix") as String?) ?: "")
@@ -71,10 +69,6 @@ android {
 }
 
 dependencies {
-    androidTestImplementation("androidx.test.ext:junit:1.3.0")
-    androidTestImplementation("androidx.test:runner:1.7.0")
-    // AndroidX Test references these annotations in its minified instrumentation APK.
-    androidTestImplementation("com.google.errorprone:error_prone_annotations:2.36.0")
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
