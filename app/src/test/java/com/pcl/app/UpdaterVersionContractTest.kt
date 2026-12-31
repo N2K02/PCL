@@ -25,12 +25,14 @@ class UpdaterVersionContractTest {
     @Test fun projectUsesOnePinnedCompactUpdater() {
         val gradle = projectFile("app/build.gradle.kts").readText()
         assertTrue("Use one numeric updater release at or above the compact UI baseline (0.1.39)", usesCompactUpdater(gradle))
+        assertTrue(gradle.contains("dev.n2k02:updater:0.1.54"))
+        assertTrue(gradle.contains("\"updater\" to \"0.1.54\""))
     }
 
     @Test fun compactBaselineAcceptsLaterNumericVersionsButNotLegacyOrDynamicVersions() {
         assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.39\")"))
         assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.49\")"))
-        assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.52\")"))
+        assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.54\")"))
         assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.2.0\")"))
         assertFalse(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.38\")"))
         assertFalse(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.+\")"))
