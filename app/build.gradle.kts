@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
@@ -84,7 +86,7 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-        implementation("dev.n2k02:updater:0.1.54")
+        implementation("dev.n2k02:updater:0.1.0-exp-15094e780544")
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -96,7 +98,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.54")
+        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-15094e780544")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -134,6 +136,8 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         }
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
+            // Only the independently verified exact experimental artifact is exempt from the stable minimum.
+            if (version == "0.1.0-exp-15094e780544") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -150,6 +154,47 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
     dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
+
+// Immutable artifacts verified by the shared updater/core publication and independent readback.
+// Check original AAR bytes, not an AGP-transformed classes JAR, and enforce the resolved runtime graph.
+val verifiedUpdaterVersion = "0.1.0-exp-15094e780544"
+val verifiedUpdaterSha256 = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+val verifiedNetworkCoreVersion = "0.1.0-exp-306c8ac99a78"
+val verifiedNetworkCoreSha256 = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+val verifySharedUpdateArtifacts = tasks.register("verifySharedUpdateArtifacts") {
+    group = "verification"
+    doLast {
+        val pins = listOf(
+            Triple("updater", verifiedUpdaterVersion, verifiedUpdaterSha256),
+            Triple("networkcore", verifiedNetworkCoreVersion, verifiedNetworkCoreSha256),
+        )
+        for ((artifact, version, expectedSha) in pins) {
+            val dep = dependencies.create("dev.n2k02:$artifact:$version@aar")
+            val file = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(65536)
+                while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+            }
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            check(actualSha == expectedSha) { "dev.n2k02:$artifact:$version AAR checksum mismatch" }
+            logger.lifecycle("Verified original AAR dev.n2k02:$artifact:$version SHA-256 $actualSha")
+        }
+        // NetworkCore is an updater implementation dependency: runtime presence is mandatory,
+        // it is not required to leak into the consumer compile API.
+        for (name in listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")) {
+            val selected = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" }
+            for ((artifact, version, _) in pins) {
+                val versions = selected.filter { it.name == artifact }.map { it.version }.distinct()
+                check(versions == listOf(version)) { "$name resolved unverified dev.n2k02:$artifact $versions" }
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifySharedUpdateArtifacts)
 }
 
 // Build our own bounded Rust module for each existing Android ABI. No prebuilt binaries are checked in.
