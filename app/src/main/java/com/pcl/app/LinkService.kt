@@ -1092,9 +1092,10 @@ class LinkService : Service() {
             return
         }
         socket = s
-        val w = FrameWriter(s.outputStream)
-        writer = w
-        try {
+        withFrameWriter(openOutput = { s.outputStream }, run = { w ->
+            // Opening the stream may outlive a replaced or stopped session.
+            if (!alive(gen) || socket !== s) return@withFrameWriter
+            writer = w
             val peer = try {
                 s.remoteDevice.name ?: s.remoteDevice.address
             } catch (e: Exception) {
@@ -1127,10 +1128,11 @@ class LinkService : Service() {
                     Protocol.TYPE_CMD -> handleCommand(input.command(), w, gen, contactSnapshot)
                 }
             }
-        } finally {
+        }) { w ->
             // Only the owner of the *current* session may clear live state.
             // An old reader can terminate after a new generation has connected.
-            if (writer === w) {
+            // Output setup can fail before a writer exists, so use socket ownership then.
+            if (ownsFrameSession(socket, s, writer, w, alive(gen))) {
                 writer = null
                 if (socket === s) socket = null
                 connected = false
@@ -1140,8 +1142,10 @@ class LinkService : Service() {
                 if (role == ROLE_GATEWAY) releaseGatewayAudioRoute()
                 gatewayAvailableAudioRoutes = emptySet()
                 gatewayAudioRoute = "UNKNOWN"
-                w.contactSendGate.clear(w)
-                w.contactRequestGate.clear(w)
+                w?.let {
+                    it.contactSendGate.clear(it)
+                    it.contactRequestGate.clear(it)
+                }
                 helloReceived = false
                 peerSupportsQueryIds = false
                 if (role == ROLE_REMOTE) {

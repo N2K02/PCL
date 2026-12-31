@@ -53,3 +53,26 @@ class FrameWriter(stream: OutputStream) {
         return payload.size.toLong() + 5L
     }
 }
+
+/** Stream opening can fail before a writer exists; still run the session's owner-guarded cleanup. */
+internal inline fun withFrameWriter(
+    openOutput: () -> OutputStream,
+    run: (FrameWriter) -> Unit,
+    cleanup: (FrameWriter?) -> Unit
+) {
+    var w: FrameWriter? = null
+    try {
+        val opened = FrameWriter(openOutput())
+        w = opened
+        run(opened)
+    } finally {
+        cleanup(w)
+    }
+}
+
+/** A failed output opener has no writer identity, so it must still own this live socket. */
+internal fun ownsFrameSession(
+    currentSocket: Any?, sessionSocket: Any,
+    currentWriter: FrameWriter?, sessionWriter: FrameWriter?, generationAlive: Boolean
+): Boolean = if (sessionWriter != null) currentWriter === sessionWriter
+    else generationAlive && currentSocket === sessionSocket && currentWriter == null

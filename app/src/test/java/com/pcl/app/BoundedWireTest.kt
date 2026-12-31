@@ -162,6 +162,48 @@ class BoundedWireTest {
         assertNull(receiver.end().data)
     }
 
+    @Test fun outputAndInputStreamInitializationFailuresAlwaysCleanUpOwnedSession() {
+        val socket = Any()
+        for (failOutput in listOf(true, false)) {
+            var currentWriter: FrameWriter? = null
+            var cleanups = 0
+            var ranBody = false
+            val failure = IOException(if (failOutput) "output unavailable" else "input unavailable")
+            val caught = assertThrows(IOException::class.java) {
+                withFrameWriter(openOutput = {
+                    if (failOutput) throw failure
+                    ByteArrayOutputStream()
+                }, run = { w ->
+                    ranBody = true
+                    currentWriter = w
+                    // Synthetic input-stream getter failure, before FrameReader can run.
+                    throw failure
+                }) { w ->
+                    assertTrue(ownsFrameSession(socket, socket, currentWriter, w, true))
+                    assertEquals(currentWriter, w)
+                    cleanups++
+                    currentWriter = null
+                }
+            }
+            assertSame(failure, caught)
+            assertEquals(!failOutput, ranBody)
+            assertEquals(1, cleanups)
+        }
+    }
+
+    @Test fun streamSetupCleanupCannotClearAReplacementSession() {
+        val originalSocket = Any()
+        val replacementSocket = Any()
+        val replacementWriter = FrameWriter(ByteArrayOutputStream())
+        val oldWriter = FrameWriter(ByteArrayOutputStream())
+        assertFalse(ownsFrameSession(replacementSocket, originalSocket, replacementWriter, null, false))
+        assertFalse(ownsFrameSession(replacementSocket, originalSocket, replacementWriter, oldWriter, false))
+        assertFalse(ownsFrameSession(replacementSocket, originalSocket, null, null, true))
+        assertFalse(ownsFrameSession(originalSocket, originalSocket, null, null, false))
+        // closeSocket may clear the socket before the original writer's read fails.
+        assertTrue(ownsFrameSession(null, originalSocket, oldWriter, oldWriter, true))
+    }
+
     @Test fun syntheticContactCountBenchmark() {
         val text = (1..30000).joinToString("\n") { "Synthetic $it\t0000$it" }
         repeat(4) { assertEquals(30000, legacy(text).size); assertEquals(30000, ContactPayload.count(text)) }

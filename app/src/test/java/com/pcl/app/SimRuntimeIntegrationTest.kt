@@ -26,7 +26,7 @@ class SimRuntimeIntegrationTest {
     @Test fun firstSnapshotAfterFreshConnectionCannotBecomeSpuriousCall() {
         val service = source("LinkService")
         val start = service.substringAfter("private fun runSession(")
-            .substringBefore("val input = DataInputStream")
+            .substringBefore("val input = FrameReader(DataInputStream")
         assertTrue("Fresh socket must arm the reconnect guard",
             start.contains("if (role == ROLE_REMOTE) CallHistory.onLinkLost()"))
         assertTrue("Guard must be armed before first CALL can arrive",
@@ -57,8 +57,8 @@ class SimRuntimeIntegrationTest {
         val reader = service.substringAfter("private fun runSession(")
             .substringBefore("private fun closeSocket()")
         assertTrue(reader.contains("if (!alive(gen))"))
-        assertTrue(reader.contains("if (writer === w) {"))
-        val ownerGuard = reader.substringAfter("if (writer === w) {")
+        assertTrue(reader.contains("if (ownsFrameSession(socket, s, writer, w, alive(gen))) {"))
+        val ownerGuard = reader.substringAfter("if (ownsFrameSession(socket, s, writer, w, alive(gen))) {")
         assertTrue(ownerGuard.indexOf("connected = false") > ownerGuard.indexOf("writer = null"))
         assertTrue(ownerGuard.indexOf("clearRemoteIncomingAlert()") in 0 until ownerGuard.indexOf("CallHistory.onLinkLost()"))
         assertTrue(service.contains("if (serverSocket === ss) serverSocket = null"))
@@ -69,9 +69,22 @@ class SimRuntimeIntegrationTest {
         val service = source("LinkService")
         val session = service.substringAfter("private fun runSession(")
             .substringBefore("private fun closeSocket()")
-        assertTrue(session.contains("try {\n            val peer = try {"))
-        val setup = session.indexOf("val input = DataInputStream")
-        val cleanup = session.indexOf("} finally {\n            // Only the owner")
-        assertTrue("Input setup must be protected by the session finally", setup in 1 until cleanup)
+        val wrapper = session.indexOf("withFrameWriter(openOutput = { s.outputStream }, run = { w ->")
+        val outputOwnerCheck = session.indexOf("if (!alive(gen) || socket !== s) return@withFrameWriter")
+        val publishWriter = session.indexOf("writer = w")
+        val setup = session.indexOf("val input = FrameReader(DataInputStream(BufferedInputStream(s.inputStream")
+        val cleanup = session.indexOf("}) { w ->")
+        assertTrue("Output opener and input setup must both be protected by the session cleanup",
+            wrapper >= 0 && outputOwnerCheck > wrapper && publishWriter > outputOwnerCheck &&
+                setup > publishWriter && cleanup > setup)
+        val guard = session.indexOf("if (ownsFrameSession(socket, s, writer, w, alive(gen)))")
+        assertTrue("Cleanup must be guarded by actual session ownership", guard > cleanup)
+        val frame = source("WireFrame").substringAfter("internal inline fun withFrameWriter")
+        val tryStart = frame.indexOf("try {")
+        val open = frame.indexOf("FrameWriter(openOutput())")
+        val run = frame.indexOf("run(opened)")
+        val finallyStart = frame.indexOf("} finally {")
+        assertTrue(tryStart >= 0 && open > tryStart && run > open && finallyStart > run &&
+            frame.indexOf("cleanup(w)") > finallyStart)
     }
 }
