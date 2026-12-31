@@ -86,7 +86,7 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-        implementation("dev.n2k02:updater:0.1.0-exp-15094e780544")
+        implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -98,7 +98,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-15094e780544")
+        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -137,7 +137,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // Only the independently verified exact experimental artifact is exempt from the stable minimum.
-            if (version == "0.1.0-exp-15094e780544") return@forEach
+            if (version == "0.1.0-exp-a75ac468a5bf") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -158,10 +158,10 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 
 // Immutable artifacts verified by the shared updater/core publication and independent readback.
 // Check original AAR bytes, not an AGP-transformed classes JAR, and enforce the resolved runtime graph.
-val verifiedUpdaterVersion = "0.1.0-exp-15094e780544"
+val verifiedUpdaterVersion = "0.1.0-exp-a75ac468a5bf"
 val verifiedUpdaterSha256 = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
-val verifiedNetworkCoreVersion = "0.1.0-exp-306c8ac99a78"
-val verifiedNetworkCoreSha256 = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+val verifiedNetworkCoreVersion = "0.1.0-exp-0da0bf8b156e"
+val verifiedNetworkCoreSha256 = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 val verifySharedUpdateArtifacts = tasks.register("verifySharedUpdateArtifacts") {
     group = "verification"
     doLast {
