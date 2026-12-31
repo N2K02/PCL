@@ -7,4 +7,5 @@ public final class NativeApp {
     static { boolean ok; try { System.loadLibrary("n2k02_app_native"); ok = true; }
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
     public static native int countContacts(String value);
+    public static native boolean predictScores(double[] features, int[] ends, int[] newest, double[] out);
 }

@@ -66,4 +66,27 @@ class CallPredictorTest {
         val history = (1..4).flatMap { listOf(call(alice, now - it * day), call(bob, now - it * day)) }
         assertEquals(bob, guess(history + call(alice, now - hour / 6), now).first())
     }
+
+    @Test fun nativeAndKotlinPredictionAgreeOnSyntheticHistories() {
+        val rng = kotlin.random.Random(17)
+        val now = friday + 12 * hour
+        val numbers = listOf(alice,bob,shop,"+230 5000 0000","+230 5111 2222")
+        val types = CallHistory.Type.entries
+        repeat(100) {
+            val records = List(rng.nextInt(4,101)) {
+                call(numbers.random(rng), now-rng.nextLong(1,90*day), types.random(rng), rng.nextLong(0,200), "Fake")
+            }
+            val expected = CallPredictor.likelyNext(records,now,zone=utc,native=false)
+            val actual = CallPredictor.likelyNext(records,now,zone=utc,native=true)
+            assertEquals(expected.map { it.number to it.name }, actual.map { it.number to it.name })
+            for ((a,b) in expected.zip(actual)) assertEquals(a.score,b.score,1e-10)
+        }
+        if (java.lang.Boolean.getBoolean("n2k02.native.required")) assertTrue(NativeApp.AVAILABLE)
+        if (NativeApp.AVAILABLE) {
+            val out=DoubleArray(2)
+            assertTrue(NativeApp.predictScores(doubleArrayOf(0.0,0.0,1.0,0.0,1.0,0.0,0.0,1.0,2.0,0.0),intArrayOf(1,2),intArrayOf(0,1),out))
+            assertEquals(.3,out[0],1e-12);assertEquals(5.2,out[1],1e-12)
+            org.junit.Assert.assertFalse(NativeApp.predictScores(doubleArrayOf(Double.NaN,0.0,1.0,0.0,1.0),intArrayOf(1),intArrayOf(0),DoubleArray(1)))
+        }
+    }
 }

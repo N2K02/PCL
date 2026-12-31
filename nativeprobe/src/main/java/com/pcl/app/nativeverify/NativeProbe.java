@@ -55,5 +55,9 @@ public final class NativeProbe extends Instrumentation {
         java.lang.reflect.Method m=bridge.getMethod("countContacts",String.class);
         check(((Integer)m.invoke(null,sample))==2000,"ASCII contact count");
         check(((Integer)m.invoke(null,"fake\t١"))==-1,"Unicode fallback");
+        java.lang.reflect.Method predict=bridge.getMethod("predictScores",double[].class,int[].class,int[].class,double[].class);
+        double[] scores=new double[2];
+        check(Boolean.TRUE.equals(predict.invoke(null,new double[]{0,0,1,0,1,0,0,1,2,0},new int[]{1,2},new int[]{0,1},scores)),"predict model native");
+        check(Math.abs(scores[0]-.3)<1e-12&&Math.abs(scores[1]-5.2)<1e-12,"predict model scores");
     }
 }

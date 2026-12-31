@@ -24,38 +24,87 @@ internal object CallPredictor {
 
     fun likelyNext(
         records: List<CallHistory.Record>, now: Long, limit: Int = 3,
-        zone: TimeZone = TimeZone.getDefault(),
+        zone: TimeZone = TimeZone.getDefault(), native: Boolean = true,
     ): List<Guess> {
         val calls = records.filter {
             SimRecentsAnalytics.isSim(it) && it.at in 1L..now && CallerId.asDialable(it.number).isNotEmpty()
         }
         if (calls.size < MIN_CALLS) return emptyList()
-        val hourNow = hour(now, zone)
-        val weekendNow = weekend(now, zone)
-        return calls.groupBy { key(it.number) }.map { (_, own) ->
+        if (limit <= 0) return emptyList()
+        val calendar = Calendar.getInstance(zone)
+        calendar.timeInMillis = now
+        val hourNow = hour(calendar)
+        val weekendNow = weekend(calendar)
+        val groups = calls.groupBy { key(it.number) }.values.toList()
+        val scores = if (native && NativeApp.AVAILABLE)
+            nativeScores(groups, now, hourNow, weekendNow, calendar) else null
+        return groups.mapIndexed { index, own ->
             val newest = own.maxBy { it.at }
-            var score = own.sumOf { call ->
-                val habit = habit(call, hourNow, weekendNow, zone)
-                typeWeight(call.type) * 0.5.pow((now - call.at) / HOUR_MS / 24.0 / HALF_LIFE_DAYS) * habit
-            }
-            val hoursAgo = (now - newest.at) / HOUR_MS
-            when (newest.type) {
-                // Not called back yet: matters most in the first hours.
-                CallHistory.Type.MISSED -> if (hoursAgo < 24) score += 5.0 * 0.5.pow(hoursAgo / 6.0)
-                // Just talked: a second call straight away is rare.
-                CallHistory.Type.INCOMING, CallHistory.Type.OUTGOING ->
-                    if (newest.durationSec > 0 && hoursAgo < 0.5) score *= 0.3
-                CallHistory.Type.DECLINED -> Unit
-            }
+            val score = scores?.get(index) ?: kotlinScore(own, newest, now, hourNow, weekendNow, calendar)
             Guess(newest.number, own.sortedByDescending { it.at }
                 .firstNotNullOfOrNull { CallerId.asName(it.name).ifEmpty { null } }.orEmpty(), score)
         }.filter { it.score >= MIN_SCORE }.sortedByDescending { it.score }.take(limit)
     }
 
-    private fun habit(call: CallHistory.Record, hourNow: Double, weekendNow: Boolean, zone: TimeZone): Double {
-        val apart = abs(hour(call.at, zone) - hourNow).let { min(it, 24.0 - it) }
+    private fun nativeScores(groups: List<List<CallHistory.Record>>, now: Long, hourNow: Double,
+                             weekendNow: Boolean, calendar: Calendar): DoubleArray? {
+        val size = groups.sumOf { it.size }
+        if (size !in 1..100) return null
+        val features = DoubleArray(size * 5)
+        val ends = IntArray(groups.size)
+        val newest = IntArray(groups.size)
+        var row = 0
+        for ((group, own) in groups.withIndex()) {
+            var latestAt = Long.MIN_VALUE
+            for (call in own) {
+                if (call.at > latestAt) { latestAt = call.at; newest[group] = row }
+                val at = row * 5
+                features[at] = (now - call.at) / HOUR_MS
+                calendar.timeInMillis = call.at
+                features[at + 1] = abs(hour(calendar) - hourNow).let { min(it, 24.0 - it) }
+                features[at + 2] = if (weekend(calendar) == weekendNow) 1.0 else 0.4
+                features[at + 3] = when (call.type) {
+                    CallHistory.Type.OUTGOING -> 0.0
+                    CallHistory.Type.INCOMING -> 1.0
+                    CallHistory.Type.MISSED -> 2.0
+                    CallHistory.Type.DECLINED -> 3.0
+                }
+                features[at + 4] = if (call.durationSec > 0) 1.0 else 0.0
+                row++
+            }
+            ends[group] = row
+        }
+        val out = DoubleArray(groups.size)
+        val ok = try { NativeApp.predictScores(features, ends, newest, out) } catch (_: LinkageError) { false }
+        if (!ok || out.any { !it.isFinite() }) return null
+        // libm rounding must not change selection at a threshold or tie: retain Kotlin exact ordering.
+        if (out.any { abs(it-MIN_SCORE) <= 1e-10 }) return null
+        val sorted = out.copyOf().apply { sort() }
+        for (i in 1 until sorted.size) if (abs(sorted[i] - sorted[i-1]) <= 1e-10) return null
+        return out
+    }
+
+    private fun kotlinScore(own: List<CallHistory.Record>, newest: CallHistory.Record, now: Long,
+                            hourNow: Double, weekendNow: Boolean, calendar: Calendar): Double {
+        var score = own.sumOf { call ->
+            val habit = habit(call, hourNow, weekendNow, calendar)
+            typeWeight(call.type) * 0.5.pow((now - call.at) / HOUR_MS / 24.0 / HALF_LIFE_DAYS) * habit
+        }
+        val hoursAgo = (now - newest.at) / HOUR_MS
+        when (newest.type) {
+            CallHistory.Type.MISSED -> if (hoursAgo < 24) score += 5.0 * 0.5.pow(hoursAgo / 6.0)
+            CallHistory.Type.INCOMING, CallHistory.Type.OUTGOING ->
+                if (newest.durationSec > 0 && hoursAgo < 0.5) score *= 0.3
+            CallHistory.Type.DECLINED -> Unit
+        }
+        return score
+    }
+
+    private fun habit(call: CallHistory.Record, hourNow: Double, weekendNow: Boolean, calendar: Calendar): Double {
+        calendar.timeInMillis = call.at
+        val apart = abs(hour(calendar) - hourNow).let { min(it, 24.0 - it) }
         val sameTime = exp(-(apart * apart) / (2 * HOUR_SPREAD * HOUR_SPREAD))
-        val sameKindOfDay = if (weekend(call.at, zone) == weekendNow) 1.0 else 0.4
+        val sameKindOfDay = if (weekend(calendar) == weekendNow) 1.0 else 0.4
         return 0.25 + 0.75 * sameTime * sameKindOfDay
     }
 
@@ -69,13 +118,11 @@ internal object CallPredictor {
     /** The last 8 digits, so "+230 5123 4567" and "5123 4567" are one person. */
     private fun key(number: String): String = number.filter(Char::isDigit).takeLast(8)
 
-    private fun hour(at: Long, zone: TimeZone): Double = Calendar.getInstance(zone).run {
-        timeInMillis = at
+    private fun hour(calendar: Calendar): Double = calendar.run {
         get(Calendar.HOUR_OF_DAY) + get(Calendar.MINUTE) / 60.0
     }
 
-    private fun weekend(at: Long, zone: TimeZone): Boolean = Calendar.getInstance(zone).run {
-        timeInMillis = at
+    private fun weekend(calendar: Calendar): Boolean = calendar.run {
         get(Calendar.DAY_OF_WEEK).let { it == Calendar.SATURDAY || it == Calendar.SUNDAY }
     }
 }
