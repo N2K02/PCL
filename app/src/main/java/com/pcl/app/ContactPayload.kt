@@ -95,6 +95,11 @@ internal object ContactPayload {
     }
 
     fun count(data: String): Int {
+        // Preserve all existing Unicode digit semantics by falling back on non-ASCII input.
+        if (NativeApp.AVAILABLE && data.length in 4096..MAX_CHARS) {
+            val count = try { NativeApp.countContacts(data) } catch (_: LinkageError) { -1 }
+            if (count >= 0) return count
+        }
         var n = 0
         rows(data) { _, _, _ -> n++ }
         return n
