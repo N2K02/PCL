@@ -89,6 +89,27 @@ dependencies {
  
 // Shared updater compatibility contract: every Android build must use a pinned
 // dev.n2k02:updater version >= 0.1.19. This task is also available standalone.
+val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3RuntimeAbi") {
+    group = "verification"
+    description = "Fail the build if Material 3's compile and runtime versions diverge"
+    doLast {
+        val expected = "1.6.0-alpha03"
+        listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
+            val selectedVersions = configurations.getByName(configurationName)
+                .incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }
+                .filter { it.group == "androidx.compose.material3" && it.name == "material3" }
+                .map { it.version }
+                .distinct()
+            check(selectedVersions == listOf(expected)) {
+                "$configurationName resolved Material 3 $selectedVersions instead of $expected; " +
+                    "this can crash ModalBottomSheet with NoSuchMethodError."
+            }
+        }
+        println("Compose Material 3 compile/runtime ABI verified at $expected")
+    }
+}
+
 val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
     group = "verification"
     description = "Reject missing, dynamic, or outdated shared Android updater dependencies"
@@ -117,4 +138,5 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 // preBuild precedes both release and debug APK builds; check covers verification.
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
+    dependsOn(verifyComposeMaterial3RuntimeAbi)
 }

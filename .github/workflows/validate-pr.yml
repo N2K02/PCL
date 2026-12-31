@@ -52,3 +52,9 @@ jobs:
           arch: x86_64
           target: google_apis
           script: bash .github/scripts/release-startup-check.sh
+      - name: Upload release reliability evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pcl-release-reliability
+          path: ${{ runner.temp }}/pcl-reliability
