@@ -3,14 +3,14 @@ const LIMIT:usize=8_000_000;
 const MAX_ROWS:usize=100_000;
 // ASCII fast path. A Unicode code unit always triggers the existing complete
 // Kotlin implementation; offsets are UTF-16, never decoded or retained here.
-fn scan_rows(s: &[u16], mut row: impl FnMut(usize, usize, usize)) -> Option<i32> {
+fn scan_rows(s: &[u16], mut row: impl FnMut(usize, usize, usize)->Option<()>) -> Option<i32> {
     if s.len() > LIMIT { return None; }
     let (mut start, mut split, mut digit, mut count) = (0, None, false, 0);
     for (i, &x) in s.iter().enumerate() {
         if x > 127 { return None; }
         match x {
             10 => {
-                if let Some(tab) = split { if digit { count += 1; row(start,tab,i); } }
+                if let Some(tab) = split { if digit { count += 1; row(start,tab,i)?; } }
                 start = i + 1; split = None; digit = false;
             }
             9 if split.is_none() => split = Some(i),
@@ -18,11 +18,11 @@ fn scan_rows(s: &[u16], mut row: impl FnMut(usize, usize, usize)) -> Option<i32>
             _ => {}
         }
     }
-    if let Some(tab) = split { if digit { count += 1; row(start,tab,s.len()); } }
+    if let Some(tab) = split { if digit { count += 1; row(start,tab,s.len())?; } }
     Some(count)
 }
 
-fn count_rows(s:&[u16])->Option<i32>{ scan_rows(s,|_,_,_|{}) }
+fn count_rows(s:&[u16])->Option<i32>{ scan_rows(s,|_,_,_|Some(())) }
 
 fn contact_offsets(s: &[u16], out: &mut [i32]) -> bool {
     if out.len()%3 != 0 || out.len()/3 > MAX_ROWS { return false; }
@@ -30,10 +30,10 @@ fn contact_offsets(s: &[u16], out: &mut [i32]) -> bool {
     // JNI counted this immutable String before allocating output. Recheck bounds
     // and actual count in the second pass; an invalid result is never returned.
     scan_rows(s, |start, tab, end| {
-        if let Some(row) = out.get_mut(i..i+3) {
-            row[0] = start as i32; row[1] = tab as i32; row[2] = end as i32;
-        }
+        let row=out.get_mut(i..i+3)?;
+        row.copy_from_slice(&[start as i32,tab as i32,end as i32]);
         i += 3;
+        Some(())
     }).is_some() && i == out.len()
 }
 
@@ -53,6 +53,20 @@ fn contact_offsets(s: &[u16], out: &mut [i32]) -> bool {
 #[cfg(test)]mod tests{use super::*;fn c(s:&str)->Option<i32>{count_rows(&s.encode_utf16().collect::<Vec<_>>())}
 #[test]fn rows(){assert_eq!(c("a\t1\nno\n9\tfoo\nx\t\t5"),Some(2));assert_eq!(c("123\nabc\t\n"),Some(0));assert_eq!(c("\t9\n\n\t0\n"),Some(2));assert_eq!(c(""),Some(0));}
 #[test]fn rejected(){assert_eq!(c("N\t١"),None);assert_eq!(c("é\t123"),None);assert_eq!(unsafe{contact_count(std::ptr::null(),1)},-1);}
+#[test]fn bounded_offset_visitor_stops_at_first_rejected_row(){
+    let data:Vec<u16>="a\t1\nb\t2\nc\t3".encode_utf16().collect();
+    let mut visits=0;
+    assert_eq!(scan_rows(&data,|_,_,_|{visits+=1;if visits==2{None}else{Some(())}}),None);
+    assert_eq!(visits,2);
+    assert_eq!(count_rows(&data),Some(3));
+    let mut short=[99;3];
+    assert!(!contact_offsets(&data,&mut short));
+    assert_eq!(short,[0,1,3]);
+    assert!(!contact_offsets(&data,&mut []));
+    let mut full=[0;9];
+    assert!(contact_offsets(&data,&mut full));
+    assert_eq!(full,[0,1,3,4,5,7,8,9,11]);
+}
 #[test]fn offsets() {
     let data:Vec<u16>="a\t1\nignore\tx\n\t\t3".encode_utf16().collect();
     let mut result=[-1;6];assert!(contact_offsets(&data,&mut result));assert_eq!(result,[0,1,3,13,13,16]);
