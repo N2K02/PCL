@@ -53,7 +53,11 @@ for role in gateway remote; do
   fi
   adb shell am start -W -n "$PKG/.MainActivity" --es open_tab calls
   sleep 4; alive "Calls"
-  reliability screen "$PKG" "$OUT" "calls-$role"
+  if [ "$role" = remote ]; then
+    reliability screen "$PKG" "$OUT" "calls-$role" Keypad Recents Contacts
+  else
+    reliability screen "$PKG" "$OUT" "calls-$role"
+  fi
   reliability tap "$PKG" Settings
   reliability screen "$PKG" "$OUT" "settings-$role"
   if [ "$role" = gateway ]; then reliability appearance "$PKG" "$OUT" settings-dark-large Settings; fi

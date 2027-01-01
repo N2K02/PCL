@@ -10,6 +10,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -166,7 +168,15 @@ internal fun CallsScreen(ui: CallsUi, actions: CallsActions, modifier: Modifier 
 
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         if (ui.callState != LinkService.CALL_IDLE) {
-            ActiveCallCard(ui, actions)
+            // Leave screen space for the dialer and allow the optional controls
+            // to scroll independently at large text sizes or in landscape.
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val panelLimit = maxHeight * 0.66f
+                Column(Modifier.fillMaxWidth().heightIn(max = panelLimit)
+                    .verticalScroll(rememberScrollState())) {
+                    ActiveCallCard(ui, actions)
+                }
+            }
             Spacer(Modifier.height(10.dp))
         } else if (!ui.connected) {
             Text(
@@ -229,12 +239,46 @@ private fun ActiveCallCard(ui: CallsUi, actions: CallsActions) {
             },
             icon = Icons.Default.PhoneInTalk,
             tone = if (ringing) N2K02DashboardTone.WARN else N2K02DashboardTone.INFO,
-            subtitle = ui.callDisplay,
         )
+        Text(ui.callDisplay, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
         if (ui.controlsRestricted) {
             Text("Concurrent SIM calls or call waiting: use the Gateway phone for Answer, Decline or Hangup.",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium)
+        }
+        // Essential call actions precede optional audio routing controls, so
+        // the user can reach them immediately even in the scrolled layout.
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            if (ringing) {
+                FilledTonalButton(
+                    onClick = actions.reject,
+                    enabled = !ui.controlsRestricted,
+                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Icon(Icons.Default.CallEnd, null); Spacer(Modifier.width(6.dp)); Text("Decline") }
+                FilledTonalButton(
+                    onClick = actions.answer,
+                    enabled = !ui.controlsRestricted,
+                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                        containerColor = CallGreen, contentColor = Color.White,
+                    ),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Icon(Icons.Default.Call, null); Spacer(Modifier.width(6.dp)); Text("Answer") }
+            } else {
+                FilledTonalButton(
+                    onClick = actions.hangUp,
+                    enabled = !ui.controlsRestricted,
+                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Icon(Icons.Default.CallEnd, null); Spacer(Modifier.width(6.dp)); Text("Hang up") }
+            }
         }
         if (ui.connected) {
             LaunchedEffect(ui.callState) {
@@ -318,37 +362,6 @@ private fun ActiveCallCard(ui: CallsUi, actions: CallsActions) {
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) { Text(label) }
                 }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            if (ringing) {
-                FilledTonalButton(
-                    onClick = actions.reject,
-                    enabled = !ui.controlsRestricted,
-                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) { Icon(Icons.Default.CallEnd, null); Spacer(Modifier.width(6.dp)); Text("Decline") }
-                FilledTonalButton(
-                    onClick = actions.answer,
-                    enabled = !ui.controlsRestricted,
-                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                        containerColor = CallGreen, contentColor = Color.White,
-                    ),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) { Icon(Icons.Default.Call, null); Spacer(Modifier.width(6.dp)); Text("Answer") }
-            } else {
-                FilledTonalButton(
-                    onClick = actions.hangUp,
-                    enabled = !ui.controlsRestricted,
-                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) { Icon(Icons.Default.CallEnd, null); Spacer(Modifier.width(6.dp)); Text("Hang up") }
             }
         }
         Text(
