@@ -15,7 +15,50 @@ internal object ContactPayload {
     private fun clean(s: String): String =
         s.replace('|', ' ').replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim()
 
-    fun chunks(list: List<Contact>, maxChars: Int = 12000): List<String>? {
+    fun chunks(list: List<Contact>, maxChars: Int = 12000, nativeEnabled: Boolean = true, onNative: (() -> Unit)? = null): List<String>? {
+        require(maxChars in 1..12000)
+        if (nativeEnabled && NativeApp.AVAILABLE) nativeChunks(list, maxChars)?.let { onNative?.invoke(); return it }
+        return managedChunks(list, maxChars)
+    }
+
+    // Batch packing has no contact cache, and the wire format/hash remain
+    // unchanged. Small or Unicode snapshots use the original complete path.
+    private fun nativeChunks(list: List<Contact>, maxChars: Int): List<String>? {
+        if (list.size !in 128..30_000) return null
+        var rawSize = 0
+        for (contact in list) {
+            if (contact.name.length > WireFrame.MAX_FRAME || contact.number.length > WireFrame.MAX_FRAME) return null
+            val n = contact.name.length + contact.number.length
+            if (n > MAX_CHARS - rawSize) return null
+            rawSize += n
+        }
+        if (rawSize > MAX_CHARS - 2 * list.size) return null
+        val raw = StringBuilder(rawSize)
+        val ends = IntArray(list.size * 2)
+        list.forEachIndexed { i, c ->
+            raw.append(c.name)
+            ends[2*i] = raw.length
+            raw.append(c.number)
+            ends[2*i+1] = raw.length
+        }
+        val out = CharArray(rawSize + 2 * list.size)
+        val chunkEnds = IntArray(list.size)
+        val count = try { NativeApp.chunkContacts(raw.toString(), ends, out, chunkEnds, maxChars) }
+            catch (_: LinkageError) { -1 }
+        if (count !in 1..chunkEnds.size) return null
+        var last = 0
+        return buildList {
+            for (i in 0 until count) {
+                val end = chunkEnds[i]
+                if (end <= last || end > out.size || out[end-1] != '\n' ||
+                    end-last > WireFrame.MAX_FRAME-PREFIX.length) return null
+                add(out.concatToString(last, end))
+                last = end
+            }
+        }
+    }
+
+    private fun managedChunks(list: List<Contact>, maxChars: Int): List<String>? {
         require(maxChars in 1..12000)
         val result = ArrayList<String>()
         val current = StringBuilder()

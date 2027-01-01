@@ -200,3 +200,78 @@ fn dial_find(text:&[u16],offsets:&[i32],query:&[u16],out:&mut[i32])->Option<usiz
   assert_eq!(dial_find(&text,&[2,3],&q,&mut out),None);
  }
 }
+
+
+// Outbound snapshot serializer. Only ASCII is accepted so Kotlin's complete
+// Unicode-aware cleanup stays the fallback. Preserve interior whitespace and
+// the exact Kotlin trim/replace behavior, row and chunk order.
+fn trim_space(x:u16)->bool{matches!(x,9..=13|28..=32)}
+fn clean_char(x:u16)->u16{if matches!(x,9|10|13|124){32}else{x}}
+fn serialize_contacts(raw:&[u16],ends:&[i32],out:&mut[u16],chunk_ends:&mut[i32],max_chars:usize)->Option<usize>{
+ if ends.is_empty()||ends.len()%2!=0||ends.len()/2>30_000||raw.len()>LIMIT||out.len()>LIMIT||
+     out.len()!=raw.len()+ends.len()||chunk_ends.len()!=ends.len()/2||!(1..=12_000).contains(&max_chars){return None}
+ let mut prev=0;
+ for &end in ends{
+   if end<0||(end as usize)<prev||(end as usize)>raw.len()||(end as usize)-prev>65_536{return None}
+   prev=end as usize;
+ }
+ if prev!=raw.len()||raw.iter().any(|&x|x>127){return None}
+ let mut at=0;let mut input_at=0;let mut chunk_start=0;let mut chunks=0;
+ for row in ends.chunks_exact(2){
+   let start=at;
+   for (i,&end) in row.iter().enumerate(){
+      let field=&raw[input_at..end as usize];input_at=end as usize;
+      let first=field.iter().position(|&x|!trim_space(clean_char(x))).unwrap_or(field.len());
+      let last=field.iter().rposition(|&x|!trim_space(clean_char(x))).map_or(first,|x|x+1);
+      for &x in &field[first..last]{out[at]=clean_char(x);at+=1;}
+      out[at]=if i==0{9}else{10};at+=1;
+   }
+   let row_len=at-start;
+   if row_len>65_536-"CONTACTS|".len(){return None}
+   if start>chunk_start && at-chunk_start>max_chars{
+      chunk_ends[chunks]=start as i32;chunks+=1;chunk_start=start;
+   }
+   if row_len>max_chars{
+      chunk_ends[chunks]=at as i32;chunks+=1;chunk_start=at;
+   }
+ }
+ if at>chunk_start{chunk_ends[chunks]=at as i32;chunks+=1;}
+ Some(chunks)
+}
+
+// SAFETY: JNI verifies all array lengths, and owns the separately typed,
+// non-overlapping input/output arrays for this synchronous call only.
+#[unsafe(no_mangle)]pub unsafe extern "C" fn chunk_contacts(raw:*const u16,n:usize,ends:*const i32,e:usize,
+ out:*mut u16,o:usize,chunks:*mut i32,c:usize,max:usize)->i32{
+ if raw.is_null()||ends.is_null()||out.is_null()||chunks.is_null()||n>LIMIT||e>60_000||o>LIMIT||c>30_000{return -1}
+ serialize_contacts(unsafe{core::slice::from_raw_parts(raw,n)},unsafe{core::slice::from_raw_parts(ends,e)},
+     unsafe{core::slice::from_raw_parts_mut(out,o)},unsafe{core::slice::from_raw_parts_mut(chunks,c)},max)
+     .map_or(-1,|v|v as i32)
+}
+
+#[cfg(test)]mod outbound_tests{
+ use super::*;
+ #[test]fn chunks_and_trim(){
+  let raw:Vec<u16>=" A|b	 +123  	 xyz
+5".encode_utf16().collect();
+  let ends=[6,12,18,19];let mut out=vec![0;raw.len()+ends.len()];let mut chunks=[0;2];
+  // Also reject offsets outside the input and invalid ordering.
+  assert!(serialize_contacts(&raw,&[6,12,18,99],&mut out,&mut chunks,10).is_none());
+  let a:Vec<u16>=" A|b	".encode_utf16().collect();let b:Vec<u16>=" +123  ".encode_utf16().collect();
+  let c:Vec<u16>="	 xyz
+".encode_utf16().collect();let d:Vec<u16>="5".encode_utf16().collect();
+  let raw=[a.clone(),b.clone(),c.clone(),d.clone()].concat();
+  let ends=[a.len() as i32,(a.len()+b.len()) as i32,(a.len()+b.len()+c.len()) as i32,raw.len() as i32];
+  let mut out=vec![0;raw.len()+ends.len()];
+  assert_eq!(serialize_contacts(&raw,&ends,&mut out,&mut chunks,10),Some(2));
+  assert_eq!(String::from_utf16(&out[..chunks[1] as usize]).unwrap(),"A b	+123
+xyz	5
+");
+  assert_eq!(chunks,[9,15]);
+ }
+ #[test]fn rejects_unicode_and_bad_shapes(){
+  let raw:Vec<u16>="é12".encode_utf16().collect();let mut out=[99;5];let mut ends=[0];
+  assert!(serialize_contacts(&raw,&[1,3],&mut out,&mut ends,12).is_none());assert_eq!(out,[99;5]);
+  assert!(serialize_contacts(&raw,&[3,1],&mut out,&mut ends,12).is_none());
+ }
+}

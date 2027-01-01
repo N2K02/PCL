@@ -61,3 +61,25 @@ JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_searchDial(JNIEnv *env,jclass 
  if(count>0)(*env)->SetIntArrayRegion(env,out,0,count,result);
  return (*env)->ExceptionCheck(env)?-1:count;
 }
+
+extern int32_t chunk_contacts(const uint16_t*,size_t,const int32_t*,size_t,uint16_t*,size_t,int32_t*,size_t,size_t);
+JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_chunkContacts(JNIEnv *env,jclass cls,jstring raw,jintArray ends,jcharArray out,jintArray chunkends,jint maxchars){
+ (void)cls;
+ if(!raw||!ends||!out||!chunkends||maxchars<1||maxchars>12000||(*env)->IsSameObject(env,ends,chunkends))return -1;
+ jsize n=(*env)->GetStringLength(env,raw),e=(*env)->GetArrayLength(env,ends);
+ jsize o=(*env)->GetArrayLength(env,out),c=(*env)->GetArrayLength(env,chunkends);
+ if(n<0||n>8000000||e<2||e>60000||e%2||o!=n+e||o>8000000||c!=e/2)return -1;
+ const jchar *r=(*env)->GetStringChars(env,raw,NULL);if(!r)return -1;
+ jint *ep=(*env)->GetIntArrayElements(env,ends,NULL);
+ if(!ep){(*env)->ReleaseStringChars(env,raw,r);return -1;}
+ jchar *op=(*env)->GetCharArrayElements(env,out,NULL);
+ if(!op){(*env)->ReleaseIntArrayElements(env,ends,ep,JNI_ABORT);(*env)->ReleaseStringChars(env,raw,r);return -1;}
+ jint *cp=(*env)->GetIntArrayElements(env,chunkends,NULL);
+ jint result=-1;
+ if(cp){result=chunk_contacts(r,(size_t)n,ep,(size_t)e,op,(size_t)o,cp,(size_t)c,(size_t)maxchars);
+        (*env)->ReleaseIntArrayElements(env,chunkends,cp,result>=0?0:JNI_ABORT);}
+ (*env)->ReleaseCharArrayElements(env,out,op,result>=0?0:JNI_ABORT);
+ (*env)->ReleaseIntArrayElements(env,ends,ep,JNI_ABORT);
+ (*env)->ReleaseStringChars(env,raw,r);
+ return (*env)->ExceptionCheck(env)?-1:result;
+}

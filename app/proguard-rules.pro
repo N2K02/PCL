@@ -14,3 +14,9 @@
     public <init>(java.lang.String,java.lang.String);
     public java.lang.String getNumber();
 }
+
+# Signed instrumentation invokes the exact outbound snapshot serializer.
+-keep,allowoptimization class com.pcl.app.ContactPayload {
+    public static final com.pcl.app.ContactPayload INSTANCE;
+    public java.util.List chunks(java.util.List,int,boolean,kotlin.jvm.functions.Function0);
+}

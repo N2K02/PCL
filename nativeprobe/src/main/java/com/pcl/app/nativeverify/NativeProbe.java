@@ -48,6 +48,22 @@ public final class NativeProbe extends Instrumentation {
             check(matches.size()==2 && contactClass.getMethod("getNumber").invoke(matches.get(0)).equals("123")
                 && contactClass.getMethod("getNumber").invoke(matches.get(1)).equals("456"),"dial T9 priority/Unicode/dedup");
             Log.i("N2K02-NativeSmoke","Verified production Rust dial search");
+            // Actual target-classloader outgoing contact snapshot entry point.
+            Class<?> payload=Class.forName(TARGET+".ContactPayload",true,loader);
+            Object payloadObject=payload.getField("INSTANCE").get(null);
+            java.util.ArrayList<Object> outbound=new java.util.ArrayList<>();
+            for(int i=0;i<150;i++)outbound.add(contact.newInstance(" Synthetic|User "+i+" "," 123"+i+" "));
+            Class<?> callback=Class.forName("kotlin.jvm.functions.Function0",true,loader);
+            final boolean[] used={false};
+            Object listener=java.lang.reflect.Proxy.newProxyInstance(loader,new Class<?>[]{callback},(proxy,method,values)->{
+                if(method.getName().equals("invoke")){used[0]=true;return Class.forName("kotlin.Unit",true,loader).getField("INSTANCE").get(null);}
+                return null;
+            });
+            var chunks=payload.getMethod("chunks",java.util.List.class,int.class,boolean.class,callback);
+            Object expected=chunks.invoke(payloadObject,outbound,12000,false,null);
+            Object candidate=chunks.invoke(payloadObject,outbound,12000,true,listener);
+            check(used[0]&&expected.equals(candidate),"actual Rust outgoing contact snapshot parity");
+            Log.i("N2K02-NativeSmoke","Verified production Rust outgoing contact snapshot");
             // The new updater depends on regular NetworkCore. Exercise the actual
             // target classloader's native planner rather than a Kotlin fallback.
             Class<?> core=Class.forName("dev.n2k02.networkcore.RustCore",true,loader);
@@ -91,6 +107,12 @@ public final class NativeProbe extends Instrumentation {
         check(offsets.length==6000 && java.util.Arrays.equals(java.util.Arrays.copyOfRange(offsets,0,3),new int[]{0,4,8}),"ASCII contact row offsets");
         check(rows.invoke(null,"fake\t١")==null,"Unicode framing fallback");
         check(rows.invoke(null,"\t1\n".repeat(100001))==null,"bounded native row count");
+        java.lang.reflect.Method chunk=bridge.getMethod("chunkContacts",String.class,int[].class,char[].class,int[].class,int.class);
+        char[] serialized=new char[7];int[] chunkEnds=new int[1];
+        check(((Integer)chunk.invoke(null,"a|b 1",new int[]{3,5},serialized,chunkEnds,12))==1,"native outbound frame");
+        check(new String(serialized,0,chunkEnds[0]).equals("a b\t1\n"),"native outbound exact serialization");
+        check(((Integer)chunk.invoke(null,"aé 12",new int[]{3,5},serialized,chunkEnds,12))==-1,"native outbound Unicode fallback");
+        Log.i("N2K02-NativeSmoke","Verified native outbound contact serialization");
         Log.i("N2K02-NativeSmoke","Verified native contact snapshot framing");
         java.lang.reflect.Method predict=bridge.getMethod("predictScores",double[].class,int[].class,int[].class,double[].class);
         double[] scores=new double[2];

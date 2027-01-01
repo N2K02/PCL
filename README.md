@@ -128,3 +128,13 @@ cannot be replaced by an older index build. Small, oversized, unavailable or
 invalid native inputs use the managed path with identical ordering. Signed
 release instrumentation invokes the same production search class on synthetic
 contacts, plus malformed-buffer and seeded parity tests.
+
+### Native outbound contact snapshots
+Large ASCII contact lists now use the existing app-owned Rust module to
+sanitize and assemble bounded snapshot chunks in a batch, preserving the
+exact TSV format, original chunk thresholds, outgoing SHA-256, framing and
+two-frame urgent call-control yield. Non-ASCII, small or unsupported input
+uses the unchanged Kotlin serializer. No contact data is retained by native
+code. Synthetic 30k-contact host trial measured median assembly wall/CPU
+around 2.29/2.29 ms before vs 1.54/1.54 ms after and Java allocations
+7.93→5.53 MB; not a physical Bluetooth throughput or battery claim.
