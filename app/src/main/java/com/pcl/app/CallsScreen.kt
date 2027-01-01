@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package com.pcl.app
 
@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,6 +71,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardTone
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -214,153 +219,142 @@ private fun ActiveCallCard(ui: CallsUi, actions: CallsActions) {
         }
     }
     val since = CallHistory.connectedSince
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (ringing) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.PhoneInTalk, null, Modifier.size(28.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        when {
-                            ringing -> "Incoming SIM call"
-                            ui.simOnGateway -> "Taken on the Gateway"
-                            since > 0 -> "On a call · ${duration((now - since) / 1000)}"
-                            else -> "Calling…"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(ui.callDisplay, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            if (ui.controlsRestricted) {
-                Text("Concurrent SIM calls or call waiting: use the Gateway phone for Answer, Decline or Hangup.",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium)
-            }
-            if (ui.connected) {
-                LaunchedEffect(ui.callState) {
-                    while (true) {
-                        actions.refreshGatewayAudio()
-                        delay(3000)
-                    }
-                }
-                Text("Gateway volume mode")
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("AUTO" to "Auto", "CALL" to "Call", "MEDIA" to "Media", "RING" to "Ringtone")
-                        .forEach { (mode, label) ->
-                            FilterChip(
-                                selected = ui.gatewayVolumeMode == mode,
-                                onClick = { actions.setGatewayVolumeMode(mode) },
-                                label = { Text(label) },
-                            )
-                        }
-                }
-                // Keep the Remote thumb optimistic until the Gateway confirms its
-                // real level, fails the request, or the command timeout expires.
-                // Intermediate AUDIO_STATUS snapshots must not jerk it backward.
-                var localVolume by remember(ui.callState) {
-                    mutableStateOf(ui.gatewayVolume.toFloat())
-                }
-                var isDraggingVolume by remember(ui.callState) { mutableStateOf(false) }
-                var pendingVolume by remember(ui.callState) { mutableStateOf<Int?>(null) }
-                LaunchedEffect(ui.gatewayVolume, pendingVolume) {
-                    if (pendingVolume == ui.gatewayVolume) pendingVolume = null
-                }
-                LaunchedEffect(ui.gatewayVolume, ui.gatewayMaxVolume, pendingVolume,
-                    isDraggingVolume) {
-                    if (!isDraggingVolume && pendingVolume == null)
-                        localVolume = ui.gatewayVolume.toFloat()
-                }
-                LaunchedEffect(pendingVolume) {
-                    if (pendingVolume != null) {
-                        delay(5_500L)
-                        pendingVolume = null
-                    }
-                }
-                LaunchedEffect(ui.gatewayAudioError) {
-                    if (ui.gatewayAudioError != null) pendingVolume = null
-                }
-                val visibleVolume = localVolume.roundToInt()
-                    .coerceIn(0, ui.gatewayMaxVolume.coerceAtLeast(1))
-                Text("Gateway volume: $visibleVolume / ${ui.gatewayMaxVolume}" +
-                    if (pendingVolume != null) " · applying…" else "")
-                Slider(
-                    value = localVolume.coerceIn(0f, ui.gatewayMaxVolume.coerceAtLeast(1).toFloat()),
-                    onValueChange = {
-                        pendingVolume = null
-                        localVolume = it
-                        isDraggingVolume = true
-                    },
-                    onValueChangeFinished = {
-                        val target = localVolume.roundToInt()
-                        pendingVolume = target
-                        isDraggingVolume = false
-                        actions.setGatewayVolume(target)
-                    },
-                    valueRange = 0f..ui.gatewayMaxVolume.coerceAtLeast(1).toFloat(),
-                    steps = (ui.gatewayMaxVolume - 1).coerceAtLeast(0),
-                    enabled = !ui.controlsRestricted,
-                )
-                Text("SIM audio output: " + ui.gatewayAudioRoute)
-                ui.gatewayAudioError?.let { error ->
-                    Text(error, color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("EARPIECE" to "Earpiece", "SPEAKER" to "Speaker",
-                        "BLUETOOTH" to "Bluetooth").forEach { (route, label) ->
-                        OutlinedButton(
-                            onClick = { actions.setGatewayRoute(route) },
-                            enabled = ui.callState == LinkService.CALL_OFFHOOK &&
-                                !ui.controlsRestricted &&
-                                route in ui.gatewayAvailableAudioRoutes &&
-                                ui.gatewayAudioRoute != route,
-                        ) { Text(label) }
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                if (ringing) {
-                    FilledTonalButton(
-                        onClick = actions.reject,
-                        enabled = !ui.controlsRestricted,
-                        colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    ) { Icon(Icons.Default.CallEnd, null); Spacer(Modifier.width(6.dp)); Text("Decline") }
-                    FilledTonalButton(
-                        onClick = actions.answer,
-                        enabled = !ui.controlsRestricted,
-                        colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                            containerColor = CallGreen, contentColor = Color.White,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    ) { Icon(Icons.Default.Call, null); Spacer(Modifier.width(6.dp)); Text("Answer") }
-                } else {
-                    FilledTonalButton(
-                        onClick = actions.hangUp,
-                        enabled = !ui.controlsRestricted,
-                        colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Icon(Icons.Default.CallEnd, null); Spacer(Modifier.width(6.dp)); Text("Hang up") }
-                }
-            }
-            Text(
-                "Talk through the Gateway or its Bluetooth headset.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+        N2K02DashboardSectionHeader(
+            title = when {
+                ringing -> "Incoming SIM call"
+                ui.simOnGateway -> "Taken on the Gateway"
+                since > 0 -> "On a call · ${duration((now - since) / 1000)}"
+                else -> "Calling…"
+            },
+            icon = Icons.Default.PhoneInTalk,
+            tone = if (ringing) N2K02DashboardTone.WARN else N2K02DashboardTone.INFO,
+            subtitle = ui.callDisplay,
+        )
+        if (ui.controlsRestricted) {
+            Text("Concurrent SIM calls or call waiting: use the Gateway phone for Answer, Decline or Hangup.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium)
         }
+        if (ui.connected) {
+            LaunchedEffect(ui.callState) {
+                while (true) {
+                    actions.refreshGatewayAudio()
+                    delay(3000)
+                }
+            }
+            Text("Gateway volume mode")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("AUTO" to "Auto", "CALL" to "Call", "MEDIA" to "Media", "RING" to "Ringtone")
+                    .forEach { (mode, label) ->
+                        FilterChip(
+                            selected = ui.gatewayVolumeMode == mode,
+                            onClick = { actions.setGatewayVolumeMode(mode) },
+                            label = { Text(label) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+            }
+            // Keep the Remote thumb optimistic until the Gateway confirms its
+            // real level, fails the request, or the command timeout expires.
+            // Intermediate AUDIO_STATUS snapshots must not jerk it backward.
+            var localVolume by remember(ui.callState) {
+                mutableStateOf(ui.gatewayVolume.toFloat())
+            }
+            var isDraggingVolume by remember(ui.callState) { mutableStateOf(false) }
+            var pendingVolume by remember(ui.callState) { mutableStateOf<Int?>(null) }
+            LaunchedEffect(ui.gatewayVolume, pendingVolume) {
+                if (pendingVolume == ui.gatewayVolume) pendingVolume = null
+            }
+            LaunchedEffect(ui.gatewayVolume, ui.gatewayMaxVolume, pendingVolume,
+                isDraggingVolume) {
+                if (!isDraggingVolume && pendingVolume == null)
+                    localVolume = ui.gatewayVolume.toFloat()
+            }
+            LaunchedEffect(pendingVolume) {
+                if (pendingVolume != null) {
+                    delay(5_500L)
+                    pendingVolume = null
+                }
+            }
+            LaunchedEffect(ui.gatewayAudioError) {
+                if (ui.gatewayAudioError != null) pendingVolume = null
+            }
+            val visibleVolume = localVolume.roundToInt()
+                .coerceIn(0, ui.gatewayMaxVolume.coerceAtLeast(1))
+            Text("Gateway volume: $visibleVolume / ${ui.gatewayMaxVolume}" +
+                if (pendingVolume != null) " · applying…" else "")
+            Slider(
+                value = localVolume.coerceIn(0f, ui.gatewayMaxVolume.coerceAtLeast(1).toFloat()),
+                onValueChange = {
+                    pendingVolume = null
+                    localVolume = it
+                    isDraggingVolume = true
+                },
+                onValueChangeFinished = {
+                    val target = localVolume.roundToInt()
+                    pendingVolume = target
+                    isDraggingVolume = false
+                    actions.setGatewayVolume(target)
+                },
+                valueRange = 0f..ui.gatewayMaxVolume.coerceAtLeast(1).toFloat(),
+                steps = (ui.gatewayMaxVolume - 1).coerceAtLeast(0),
+                enabled = !ui.controlsRestricted,
+            )
+            Text("SIM audio output: " + ui.gatewayAudioRoute)
+            ui.gatewayAudioError?.let { error ->
+                Text(error, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("EARPIECE" to "Earpiece", "SPEAKER" to "Speaker",
+                    "BLUETOOTH" to "Bluetooth").forEach { (route, label) ->
+                    OutlinedButton(
+                        onClick = { actions.setGatewayRoute(route) },
+                        enabled = ui.callState == LinkService.CALL_OFFHOOK &&
+                            !ui.controlsRestricted &&
+                            route in ui.gatewayAvailableAudioRoutes &&
+                            ui.gatewayAudioRoute != route,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(label) }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            if (ringing) {
+                FilledTonalButton(
+                    onClick = actions.reject,
+                    enabled = !ui.controlsRestricted,
+                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Icon(Icons.Default.CallEnd, null); Spacer(Modifier.width(6.dp)); Text("Decline") }
+                FilledTonalButton(
+                    onClick = actions.answer,
+                    enabled = !ui.controlsRestricted,
+                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                        containerColor = CallGreen, contentColor = Color.White,
+                    ),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Icon(Icons.Default.Call, null); Spacer(Modifier.width(6.dp)); Text("Answer") }
+            } else {
+                FilledTonalButton(
+                    onClick = actions.hangUp,
+                    enabled = !ui.controlsRestricted,
+                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Icon(Icons.Default.CallEnd, null); Spacer(Modifier.width(6.dp)); Text("Hang up") }
+            }
+        }
+        Text(
+            "Talk through the Gateway or its Bluetooth headset.",
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 

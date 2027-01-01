@@ -19,6 +19,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import dev.n2k02.updater.hasPendingUpdate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Radio
@@ -48,6 +48,15 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import dev.n2k02.theme.N2K02Theme
+import dev.n2k02.theme.N2K02DashboardTheme
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02DashboardMetricGrid
+import dev.n2k02.theme.N2K02DashboardMetricItem
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +104,16 @@ class MainActivity : ComponentActivity() {
         Favourites.init(this)
         LiveUpdater.init(this)
         handleOpenTab(intent)
-        setContent { PCLTheme { AppScreen(); PermissionsBlockedDialog() } }
+        setContent {
+            val dark = isSystemInDarkTheme()
+            SideEffect {
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            PCLTheme { AppScreen(); PermissionsBlockedDialog() }
+        }
         loadDevices()
         refresh()
     }
@@ -386,15 +404,52 @@ class MainActivity : ComponentActivity() {
                     ),
                 verticalArrangement = Arrangement.spacedBy(if (screen == MainTab.SETTINGS && !showingPermissions) 4.dp else 14.dp)
             ) {
+                if (screen == MainTab.HOME && setupReady) N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                    val state = if (running) service?.connectionState ?: "Starting" else "Ready to connect"
+                    val tone = if (connected) N2K02DashboardTone.GOOD
+                        else if (running) N2K02DashboardTone.INFO else N2K02DashboardTone.NEUTRAL
+                    N2K02DashboardSectionHeader(
+                        title = "Connection",
+                        icon = Icons.Default.Bluetooth,
+                        tone = tone,
+                        subtitle = if (!running) "Press Start to connect" else if (connected) "Link active" else "Connecting to paired phone",
+                    )
+                    N2K02DashboardStatusChip(state, tone,
+                        icon = if (connected) Icons.Default.CheckCircle else Icons.Default.PhoneAndroid)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { startLink() }, enabled = !running, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Icon(Icons.Default.Call, contentDescription = null)
+                            Spacer(Modifier.width(8.dp)); Text("Start")
+                        }
+                        OutlinedButton(onClick = { stopLink() }, enabled = running, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Icon(Icons.Default.Stop, contentDescription = null)
+                            Spacer(Modifier.width(8.dp)); Text("Stop")
+                        }
+                    }
+                    Text(
+                        devices.firstOrNull { it.second == selectedDevice }?.let { peer ->
+                            if (remote) "Gateway: ${peer.first}" else "Gateway · SIM calls use this phone · Remote: ${peer.first}"
+                        } ?: if (remote) "Select the paired Gateway below." else "Select the paired Remote below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    // The phones update separately; say so when they no longer match.
+                    service?.versionWarning?.let { warning ->
+                        Text(warning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+
                 if (screen == MainTab.HOME && setupReady) {
                     SectionCard(
                         title = if (remote) "Gateway phone" else "Remote phone",
+                        icon = Icons.Default.Smartphone,
                         subtitle = if (remote) "Select the paired Gateway phone to connect to."
                             else "Select the paired Remote phone. Only this phone can connect to this Gateway."
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${devices.size} paired", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            OutlinedButton(onClick = { loadDevices(); refresh() }) {
+                            N2K02DashboardStatusChip("${devices.size} paired", N2K02DashboardTone.NEUTRAL, compact = true)
+                            Spacer(Modifier.weight(1f))
+                            OutlinedButton(onClick = { loadDevices(); refresh() }, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Icon(Icons.Default.Refresh, null)
                                 Spacer(Modifier.width(5.dp))
                                 Text("Refresh")
@@ -451,65 +506,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (screen == MainTab.HOME && setupReady) Text("Connection", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                if (screen == MainTab.HOME && setupReady) Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Default.PhoneAndroid, contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.padding(10.dp))
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(if (running) service?.connectionState ?: "Starting" else "Ready to connect",
-                                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                Text(if (!running) "Press Start to connect" else if (connected) "Link active" else "Connecting to paired phone",
-                                    style = MaterialTheme.typography.bodyMedium)
-                            }
-                            Icon(if (connected) Icons.Default.CheckCircle else Icons.Default.Sync,
-                                contentDescription = null,
-                                tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(onClick = { startLink() }, enabled = !running, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.Call, contentDescription = null)
-                                Spacer(Modifier.width(8.dp)); Text("Start")
-                            }
-                            OutlinedButton(onClick = { stopLink() }, enabled = running, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.Stop, contentDescription = null)
-                                Spacer(Modifier.width(8.dp)); Text("Stop")
-                            }
-                        }
-                        Text(
-                            devices.firstOrNull { it.second == selectedDevice }?.let { peer ->
-                                if (remote) "Gateway: ${peer.first}" else "Gateway · SIM calls use this phone · Remote: ${peer.first}"
-                            } ?: if (remote) "Select the paired Gateway above." else "Select the paired Remote above.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        // The phones update separately; say so when they no longer match.
-                        service?.versionWarning?.let { warning ->
-                            Text(warning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-
                 if (screen == MainTab.HOME && setupReady) {
                     val traffic = service
-                    SectionCard(title = "Link traffic", subtitle = "What PCL sends between the phones over Bluetooth") {
+                    SectionCard(title = "Link traffic", subtitle = "What PCL sends between the phones over Bluetooth", icon = Icons.Default.Hub) {
                         if (connected && traffic != null) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("Download", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(formatTrafficRate(traffic.downloadBytesPerSecond), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("Upload", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(formatTrafficRate(traffic.uploadBytesPerSecond), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
+                            N2K02DashboardMetricGrid(listOf(
+                                N2K02DashboardMetricItem("Download", formatTrafficRate(traffic.downloadBytesPerSecond), Icons.Default.Download),
+                                N2K02DashboardMetricItem("Upload", formatTrafficRate(traffic.uploadBytesPerSecond), Icons.Default.Upload),
+                            ))
                         } else {
                             Text("Connect to view app traffic rates.", style = MaterialTheme.typography.bodyMedium)
                         }
@@ -588,7 +592,7 @@ class MainActivity : ComponentActivity() {
 
 
                 if (screen == MainTab.HOME && setupReady && running) {
-                    SectionCard(title = "Phone call", subtitle = if (remote) "Gateway SIM call status and controls" else "This phone’s SIM call status and controls") {
+                    SectionCard(title = "Phone call", subtitle = if (remote) "Gateway SIM call status and controls" else "This phone’s SIM call status and controls", icon = Icons.Default.Call) {
                         Text(
                             when (callState) {
                                 LinkService.CALL_RINGING -> "Incoming SIM call"
@@ -733,19 +737,16 @@ private fun PermissionSetupRow(title: String, description: String, ready: Boolea
 }
 
 @Composable
-private fun SectionCard(title: String, subtitle: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            content()
-        }
+private fun SectionCard(title: String, subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.Settings,
+    content: @Composable ColumnScope.() -> Unit) {
+    N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
+        N2K02DashboardSectionHeader(title, icon, subtitle = subtitle, compact = true)
+        content()
     }
 }
 
 @Composable
 private fun PCLTheme(content: @Composable () -> Unit) {
-    N2K02Theme(content = content)
+    N2K02Theme { N2K02DashboardTheme(content = content) }
 }

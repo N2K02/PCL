@@ -70,6 +70,13 @@ android {
     }
 }
 
+// Exact independently verified shared dashboard theme artifact.
+val themeVersion = "0.1.0-exp-05d6fd1ad0ba"
+val themeAarSha256 = "f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"
+configurations.configureEach {
+    resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
@@ -85,7 +92,7 @@ dependencies {
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
         implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
     testImplementation("junit:junit:4.13.2")
 }
@@ -98,7 +105,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf")
+        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-a75ac468a5bf")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -166,6 +173,7 @@ val verifySharedUpdateArtifacts = tasks.register("verifySharedUpdateArtifacts") 
     group = "verification"
     doLast {
         val pins = listOf(
+            Triple("theme", themeVersion, themeAarSha256),
             Triple("updater", verifiedUpdaterVersion, verifiedUpdaterSha256),
             Triple("networkcore", verifiedNetworkCoreVersion, verifiedNetworkCoreSha256),
         )

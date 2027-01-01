@@ -29,12 +29,21 @@ for p in BLUETOOTH_CONNECT POST_NOTIFICATIONS READ_PHONE_STATE ANSWER_PHONE_CALL
 done
 for role in gateway remote; do
   adb shell am force-stop "$PKG"
-  adb shell "mkdir -p /data/data/$PKG/shared_prefs"
+  # Synthetic role-only setup on this disposable emulator; permissions were granted above.
+  # Start the real unlocked Home dashboard without creating a fake Bluetooth connection.
+  printf '<?xml version="1.0" encoding="utf-8"?><map><string name="role">%s</string><boolean name="migrated_from_callcompanion" value="true" /></map>' "$role" > "$OUT/role.xml"
+  adb push "$OUT/role.xml" /data/local/tmp/pcl-fixture-role.xml >/dev/null
+  adb shell "mkdir -p /data/data/$PKG/shared_prefs; cp /data/local/tmp/pcl-fixture-role.xml /data/data/$PKG/shared_prefs/pcl.xml; chown \$(stat -c %u:%g /data/data/$PKG) /data/data/$PKG/shared_prefs/pcl.xml; chmod 660 /data/data/$PKG/shared_prefs/pcl.xml; restorecon /data/data/$PKG/shared_prefs/pcl.xml"
   reliability start "$PKG" "$OUT" "cold-$role"
   sleep 1; alive "Home before the $role link"
+  reliability screen "$PKG" "$OUT" "home-$role" Connection "Ready to connect" Start Stop
+  if [ "$role" = gateway ]; then
+    reliability appearance "$PKG" "$OUT" home-dark-large Connection "Ready to connect" Start Stop
+  fi
   adb shell am start-foreground-service -n "$PKG/.LinkService" -a com.pcl.app.START \
     --es role "$role" --es device 02:00:00:11:22:33
   sleep 8; alive "Link service as $role"
+  reliability screen "$PKG" "$OUT" "running-$role" Connection Start Stop
   adb shell dumpsys activity services "$PKG" | grep -q "isForeground=true" || fail "The $role link is not in the foreground"
   adb shell svc bluetooth disable; sleep 4; adb shell svc bluetooth enable; sleep 6; alive "Bluetooth switched off and on as $role"
   if [ "$role" = gateway ]; then
