@@ -133,6 +133,29 @@ public final class NativeProbe extends Instrumentation {
         }
     }
     private static void verify(Class<?> bridge) throws Exception {
+        var newSecure=bridge.getDeclaredMethod("newSecureSession",byte[].class,boolean.class);
+        var secureStep=bridge.getDeclaredMethod("secureStep",long.class,int.class,byte[].class,byte[].class);
+        var closeSecure=bridge.getDeclaredMethod("closeSecureSession",long.class);
+        newSecure.setAccessible(true);secureStep.setAccessible(true);closeSecure.setAccessible(true);
+        byte[] key=new byte[32];java.util.Arrays.fill(key,(byte)7);
+        long a=(Long)newSecure.invoke(null,key,true), b=(Long)newSecure.invoke(null,key,false);
+        try {
+            check(a!=0&&b!=0,"native secure initialization");
+            byte[] msg=new byte[48], empty=new byte[0];
+            check(((Integer)secureStep.invoke(null,a,0,empty,msg))==48,"native Noise first handshake");
+            check(((Integer)secureStep.invoke(null,b,1,msg,empty))==0,"native Noise authenticated initiator");
+            check(((Integer)secureStep.invoke(null,b,0,empty,msg))==48,"native Noise response");
+            check(((Integer)secureStep.invoke(null,a,1,msg,empty))==0,"native Noise authenticated responder");
+            byte[] plain={1,2,3}, encrypted=new byte[19], recovered=new byte[3];
+            check(((Integer)secureStep.invoke(null,a,2,plain,encrypted))==19,"native encrypted payload");
+            check(((Integer)secureStep.invoke(null,b,3,encrypted,recovered))==3&&java.util.Arrays.equals(plain,recovered),"native authenticated decode");
+            check(((Integer)secureStep.invoke(null,b,3,encrypted,recovered))==-1,"native replay rejected");
+        } finally {
+            if(a!=0)closeSecure.invoke(null,a);
+            if(b!=0)closeSecure.invoke(null,b);
+            java.util.Arrays.fill(key,(byte)0);
+        }
+        Log.i("N2K02-NativeSmoke","Verified Rust Noise encrypted transport");
         var link=bridge.getMethod("linkPolicy",int.class,long.class,long.class,long.class,long.class);
         check(((Long)link.invoke(null,0,24000L,0L,0L,0L))==30000L,"native bounded reconnect");
         check(((Long)link.invoke(null,1,7L,7L,100L,125L))==25L,"native correlated round trip");

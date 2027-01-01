@@ -38,3 +38,4 @@ grep -F 'Verified native contact snapshot framing' "$dir/native-marker.txt"
 grep -F 'Verified production Rust dial search' "$dir/native-marker.txt"
 
 grep -F 'Verified native updater metadata scanner' "$dir/native-marker.txt"
+grep -F 'Verified Rust Noise encrypted transport' "$dir/native-marker.txt"

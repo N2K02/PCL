@@ -115,3 +115,34 @@ extern int64_t link_policy(int32_t,int64_t,int64_t,int64_t,int64_t);
 JNIEXPORT jlong JNICALL Java_com_pcl_app_NativeApp_linkPolicy(JNIEnv *env,jclass cls,jint op,jlong a,jlong b,jlong c,jlong d){
  (void)env;(void)cls;return link_policy(op,a,b,c,d);
 }
+
+extern void *secure_session_new(const uint8_t*,int32_t);
+extern int32_t secure_session_step(void*,int32_t,const uint8_t*,size_t,uint8_t*,size_t);
+extern void secure_session_free(void*);
+JNIEXPORT jlong JNICALL Java_com_pcl_app_NativeApp_newSecureSession(JNIEnv *env,jclass cls,jbyteArray key,jboolean initiator){
+ (void)cls;if(!key||(*env)->GetArrayLength(env,key)!=32)return 0;
+ jbyte secret[32];
+ (*env)->GetByteArrayRegion(env,key,0,32,secret);
+ if((*env)->ExceptionCheck(env)){for(volatile jbyte *p=secret;p<secret+32;p++)*p=0;return 0;}
+ void *h=secure_session_new((const uint8_t*)secret,initiator?1:0);
+ for(volatile jbyte *p=secret;p<secret+32;p++)*p=0;
+ return (jlong)(uintptr_t)h;
+}
+JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_secureStep(JNIEnv *env,jclass cls,jlong h,jint op,jbyteArray input,jbyteArray output){
+ (void)cls;
+ if(!h||!input||!output||(*env)->IsSameObject(env,input,output))return -1;
+ jsize n=(*env)->GetArrayLength(env,input),m=(*env)->GetArrayLength(env,output);
+ if(n<0||m<0||n>65535||m>65535)return -1;
+ if(!((op==0&&n==0&&m==48)||(op==1&&n==48&&m==0)||(op==2&&n>=1&&n<=65519&&m==n+16)||(op==3&&n>=17&&m==n-16)))return -1;
+ jbyte *in=n?(*env)->GetByteArrayElements(env,input,NULL):NULL;
+ if(n&&!in)return -1;
+ jbyte *out=m?(*env)->GetByteArrayElements(env,output,NULL):NULL;
+ jint result=-1;
+ if(!m||out)result=secure_session_step((void*)(uintptr_t)h,op,(const uint8_t*)in,(size_t)n,(uint8_t*)out,(size_t)m);
+ if(out)(*env)->ReleaseByteArrayElements(env,output,out,result>=0?0:JNI_ABORT);
+ if(in)(*env)->ReleaseByteArrayElements(env,input,in,JNI_ABORT);
+ return (*env)->ExceptionCheck(env)?-1:result;
+}
+JNIEXPORT void JNICALL Java_com_pcl_app_NativeApp_closeSecureSession(JNIEnv *env,jclass cls,jlong h){
+ (void)env;(void)cls;secure_session_free((void*)(uintptr_t)h);
+}

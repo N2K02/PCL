@@ -862,6 +862,8 @@ class LinkService : Service() {
         }
     }
 
+    fun hasSecureLink(): Boolean = connected && helloReceived && peerProtocol == Protocol.VERSION && writer?.secure == true
+
     /** Explicit link round trip; it is not a test of cellular audio quality. */
     fun canTestLink(): Boolean {
         val w = writer ?: return false
@@ -1120,9 +1122,38 @@ class LinkService : Service() {
             return
         }
         socket = s
-        withFrameWriter(openOutput = { s.outputStream }, run = { w ->
+        var secure: SecureStreams? = null
+        var rawInput: java.io.InputStream? = null
+        try {
+        withFrameWriter(openOutput = {
+            val peerAddress = deviceAddress ?: throw IOException("No paired phone selected")
+            val key = SecurePairingStore.load(this, peerAddress)
+            if (key == null) s.outputStream else {
+                val done = AtomicBoolean(false)
+                val deadline = Runnable { if (done.compareAndSet(false, true)) runCatching { s.close() } }
+                trafficHandler.postDelayed(deadline, 8_000L)
+                try {
+                    secure = SecureStreams.establish(s.inputStream, s.outputStream, key, role == ROLE_REMOTE)
+                    if (!done.compareAndSet(false, true) || !alive(gen) || socket !== s)
+                        throw IOException("Secure link handshake expired")
+                    rawInput = secure!!.input
+                    secure!!.output
+                } finally {
+                    key.fill(0)
+                    done.set(true)
+                    trafficHandler.removeCallbacks(deadline)
+                }
+            }
+        }, run = { w ->
             // Opening the stream may outlive a replaced or stopped session.
             if (!alive(gen) || socket !== s) return@withFrameWriter
+            // Reset peer authorization before publishing the writer to other threads.
+            helloReceived = false
+            peerProtocol = null
+            peerAppVersion = ""
+            peerRefreshesCallState = false
+            peerSupportsQueryIds = false
+            w.secure = secure != null
             writer = w
             val peer = try {
                 s.remoteDevice.name ?: s.remoteDevice.address
@@ -1130,11 +1161,6 @@ class LinkService : Service() {
                 "peer"
             }
             setConn(true, "Connected to $peer")
-            helloReceived = false
-            peerProtocol = null
-            peerAppVersion = ""
-            peerRefreshesCallState = false
-            peerSupportsQueryIds = false
             clearPendingCall()
             // The Gateway's first CALL after a fresh Remote session is a snapshot,
             // not evidence of a newly started ringing or outgoing call. This also
@@ -1142,11 +1168,8 @@ class LinkService : Service() {
             if (role == ROLE_REMOTE) CallHistory.onLinkLost()
             send("HELLO", role, Protocol.VERSION.toString(), appVersion,
                 Protocol.CALL_STATE_REFRESH, Protocol.CALL_STATE_REFRESH_ID, Protocol.LINK_PROBE)
-            if (role == ROLE_GATEWAY) {
-                sendCallState()
-                sendContactsFingerprint()
-            }
-            val input = FrameReader(DataInputStream(BufferedInputStream(s.inputStream, 16384)))
+            // Wait for a compatible HELLO before sending any call/contact information.
+            val input = FrameReader(DataInputStream(BufferedInputStream(rawInput ?: s.inputStream, 16384)))
             val contactSnapshot = ContactReceiveSnapshot()
             while (alive(gen) && connected && socket === s) {
                 input.read()
@@ -1194,6 +1217,9 @@ class LinkService : Service() {
                     simDialAt = 0L
                 }
             }
+        }
+        } finally {
+            secure?.close()
         }
     }
 
@@ -1335,6 +1361,8 @@ class LinkService : Service() {
             return
         }
         val sessionSocket = socket
+        val isHello = parts.firstOrNull() == "HELLO"
+        if (!isHello && (!helloReceived || peerProtocol != Protocol.VERSION)) return
         val msg = parts.joinToString("|") { it.replace('|', '/') }
         val payload = WireFrame.encode(msg)
         if (payload == null) {
@@ -1345,7 +1373,8 @@ class LinkService : Service() {
         try {
             io.execute {
                 // Never write commands to a replaced session's old socket.
-                if (writer !== w || !connected && !msg.startsWith("HELLO|")) return@execute
+                if (writer !== w || !connected && !isHello ||
+                    !isHello && (!helloReceived || peerProtocol != Protocol.VERSION)) return@execute
                 try {
                     txTotal.addAndGet(w.writeCmd(payload))
                 } catch (e: Exception) {
@@ -1401,6 +1430,8 @@ class LinkService : Service() {
                 }
                 sessionWriter.peerSupportsLinkProbe = p.getOrNull(6) == Protocol.LINK_PROBE
                 if (role == ROLE_GATEWAY) {
+                    sendCallState()
+                    sendContactsFingerprint()
                     sendPendingSimEnrichment()
                     gatewayAudioStatus()
                 }

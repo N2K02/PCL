@@ -25,10 +25,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.101.0 --profile minimal
           cd native/secure-transport
-          cargo +1.101.0 generate-lockfile
-          echo PCL_SECURE_LOCK_BEGIN
-          cat Cargo.lock
-          echo PCL_SECURE_LOCK_END
+          cargo +1.101.0 fetch --locked
           cargo +1.101.0 test --locked
           for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android; do
             rustup target add --toolchain 1.101.0 "$target"

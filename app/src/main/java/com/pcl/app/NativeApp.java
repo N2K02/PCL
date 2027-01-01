@@ -6,6 +6,9 @@ public final class NativeApp {
     public static final boolean AVAILABLE;
     static { boolean ok; try { System.loadLibrary("n2k02_app_native"); ok = true; }
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
+    static native long newSecureSession(byte[] secret, boolean initiator);
+    static native int secureStep(long handle, int op, byte[] input, byte[] output);
+    static native void closeSecureSession(long handle);
     public static native long linkPolicy(int op, long a, long b, long c, long d);
     public static native int callPolicy(int op, int a, int b, int flags, long start, long now, long window);
     public static native long receiveState(long state, int op, long arg);

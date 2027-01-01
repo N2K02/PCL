@@ -1,11 +1,4 @@
-#![cfg_attr(not(test), no_std)]
-// No runtime, allocator, or third-party dependencies are needed by this bounded kernel.
-#[cfg(not(test))]
-unsafe extern "C" { fn abort() -> !; }
-#[cfg(not(test))]
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! { unsafe { abort() } }
-
+// Native PCL kernels; the secure transport uses the Rust standard library.
 const LIMIT:usize=8_000_000;
 const MAX_ROWS:usize=100_000;
 // ASCII fast path. A Unicode code unit always triggers the existing complete
@@ -366,3 +359,5 @@ fn ring_step(op:i32,confirmed:i64,max:i64,now:i64,refresh:bool,response:i64,pend
 mod call_policy;
 
 mod link_policy;
+
+mod secure_jni;

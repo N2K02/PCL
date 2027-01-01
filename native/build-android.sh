@@ -26,6 +26,9 @@ case "$(uname -s)" in
  *) echo "Unsupported native build host"; exit 1;;
 esac
 bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
+if [[ "${CI:-}" == true ]]; then
+  cargo fetch --locked
+fi
 cargo test --locked --offline
 mkdir -p "$output"
 for entry in "arm64-v8a:aarch64-linux-android:aarch64-linux-android" "armeabi-v7a:armv7-linux-androideabi:armv7a-linux-androideabi" "x86_64:x86_64-linux-android:x86_64-linux-android" "x86:i686-linux-android:i686-linux-android"; do
@@ -41,7 +44,7 @@ for entry in "arm64-v8a:aarch64-linux-android:aarch64-linux-android" "armeabi-v7
    -o "$output/$abi/libn2k02_app_native.so"
  "$bin/llvm-strip" --strip-unneeded "$output/$abi/libn2k02_app_native.so"
  "$bin/llvm-readelf" --dyn-syms -W "$output/$abi/libn2k02_app_native.so" | awk '$NF=="Java_com_pcl_app_NativeApp_chunkContacts" {seen=1} END {exit(!seen)}'
- for sym in receiveState contactHashFormat ringState recoveryState callPolicy linkPolicy; do
+ for sym in receiveState contactHashFormat ringState recoveryState callPolicy linkPolicy newSecureSession secureStep closeSecureSession; do
   "$bin/llvm-readelf" --dyn-syms -W "$output/$abi/libn2k02_app_native.so" | awk -v name="Java_com_pcl_app_NativeApp_$sym" '$NF==name {seen=1} END {exit(!seen)}'
  done
  "$bin/llvm-readelf" -lW "$output/$abi/libn2k02_app_native.so" | awk '$1=="LOAD" { seen++; if ($NF!="0x4000" && $NF!="0x10000") bad=1 } END { exit(!seen || bad) }'

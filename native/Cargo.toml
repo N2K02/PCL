@@ -6,6 +6,9 @@ edition = "2024"
 [lib]
 crate-type = ["staticlib"]
 
+[dependencies]
+pcl_secure_transport = { path = "secure-transport" }
+
 [profile.release]
 panic = "abort"
 lto = true

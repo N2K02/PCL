@@ -515,6 +515,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (screen == MainTab.HOME && setupReady && selectedDevice != null) {
+                    SectionCard(title = "Secure Bluetooth", subtitle = "Optional authenticated end-to-end application encryption",
+                        icon = Icons.Default.Bluetooth) {
+                        SecurePairingControls(this@MainActivity, selectedDevice!!, running, service?.hasSecureLink() == true)
+                    }
+                }
+
                 if (screen == MainTab.HOME && setupReady) {
                     val traffic = service
                     SectionCard(title = "Link traffic", subtitle = "What PCL sends between the phones over Bluetooth", icon = Icons.Default.Hub) {
