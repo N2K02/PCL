@@ -1,9 +1,5 @@
 ## Experimental
-- Changed: Controls automatically use the Android system wallpaper accent colors.
-- Changed: Dark mode keeps charcoal panels and near-black backgrounds while using system accent colors.
-- Improved: Native Android controls follow the system accent on Android 12 and newer.
-- Fixed: Dashboard call controls keep clear answer, reject and hang-up colors with readable labels.
-- Improved: Updated shared updater; installation remains manual while call/link activity is protected.
+- Changed: Existing call authorization, acknowledged remote ownership and ambiguous-call safeguards use the native Rust policy engine when available.
 
 ## Stable
 - Improved: Contact synchronization and bounded contact-file processing between Gateway and Remote.

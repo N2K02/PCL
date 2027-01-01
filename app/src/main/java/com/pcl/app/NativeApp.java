@@ -6,6 +6,7 @@ public final class NativeApp {
     public static final boolean AVAILABLE;
     static { boolean ok; try { System.loadLibrary("n2k02_app_native"); ok = true; }
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
+    public static native int callPolicy(int op, int a, int b, int flags, long start, long now, long window);
     public static native long receiveState(long state, int op, long arg);
     public static native int contactHashFormat(String value);
     public static native long ringState(int op, long confirmed, long max, long now, int refresh, long response, long pending);

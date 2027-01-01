@@ -133,6 +133,13 @@ public final class NativeProbe extends Instrumentation {
         }
     }
     private static void verify(Class<?> bridge) throws Exception {
+        var policy=bridge.getMethod("callPolicy",int.class,int.class,int.class,int.class,long.class,long.class,long.class);
+        check(((Integer)policy.invoke(null,0,1,1,0,0L,0L,0L))==1,"native ringing answer");
+        check(((Integer)policy.invoke(null,0,1,2,0,0L,0L,0L))==0,"native stale answer");
+        check(((Integer)policy.invoke(null,1,4,2,2,100L,200L,100L))==0,"native expired ownership");
+        check(((Integer)policy.invoke(null,1,4,2,2,100L,199L,100L))==1,"native acknowledged ownership");
+        check(((Integer)policy.invoke(null,99,0,0,0,0L,0L,0L))==-1,"native invalid operation");
+        Log.i("N2K02-NativeSmoke","Verified Rust call authority policy");
         String sample="fake\t123\nignored\tfoo\nfake\t\t7\n".repeat(1000);
         java.lang.reflect.Method m=bridge.getMethod("countContacts",String.class);
         check(((Integer)m.invoke(null,sample))==2000,"ASCII contact count");

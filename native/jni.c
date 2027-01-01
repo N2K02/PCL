@@ -105,3 +105,8 @@ extern int32_t recovery_state(int32_t,int32_t);
 JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_recoveryState(JNIEnv *env,jclass cls,jint awaiting,jint idle){
  (void)env;(void)cls;return recovery_state(awaiting,idle);
 }
+
+extern int32_t call_policy_decide(int32_t,int32_t,int32_t,int32_t,int64_t,int64_t,int64_t);
+JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_callPolicy(JNIEnv *env,jclass cls,jint op,jint a,jint b,jint flags,jlong start,jlong now,jlong window){
+ (void)env;(void)cls;return call_policy_decide(op,a,b,flags,start,now,window);
+}
