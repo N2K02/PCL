@@ -106,3 +106,13 @@ Pushes to `main` that change the app build an APK and publish it as a GitHub rel
 - **Latest APK:** [GitHub Releases — latest](https://github.com/N2K02/PCL/releases/latest)
 - **All releases:** [GitHub Releases](https://github.com/N2K02/PCL/releases)
 - **Source and issues:** [github.com/N2K02/PCL](https://github.com/N2K02/PCL)
+
+### Bounded native contact parsing
+The existing app-owned Rust library scans ASCII UTF-16 contact snapshots and
+returns checked row offsets. The managed code alone builds and trims Contact
+objects. Non-ASCII, oversized or unsupported input uses the original Kotlin
+parser; no wire format, checksum, Bluetooth session ownership, call ordering,
+contact permission, or persistent storage changes. Native scanning is capped at
+100,000 rows and the existing 8-million-character limit, with no retained JNI
+references or contact logging. Synthetic host parity and signed-emulator JNI
+checks exercise the path; real Gateway/Remote hardware remains a device test.

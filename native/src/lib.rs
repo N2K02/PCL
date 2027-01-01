@@ -7,28 +7,65 @@ unsafe extern "C" { fn abort() -> !; }
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! { unsafe { abort() } }
 
 const LIMIT:usize=8_000_000;
-// ASCII fast path; any non-ASCII code unit triggers the existing full Unicode Kotlin implementation.
-fn count_rows(s:&[u16])->Option<i32>{
- if s.len()>LIMIT{return None} let mut split=false;let mut digit=false;let mut count=0;
- for &x in s {
-   if x>127{return None}
-   match x {
-    10=>{if digit {count+=1} split=false;digit=false;}
-    9=>split=true,
-    48..=57 if split=>digit=true,
-    _=>{}
-   }
- }
- if digit {count+=1} Some(count)
+const MAX_ROWS:usize=100_000;
+// ASCII fast path. A Unicode code unit always triggers the existing complete
+// Kotlin implementation; offsets are UTF-16, never decoded or retained here.
+fn scan_rows(s: &[u16], mut row: impl FnMut(usize, usize, usize)) -> Option<i32> {
+    if s.len() > LIMIT { return None; }
+    let (mut start, mut split, mut digit, mut count) = (0, None, false, 0);
+    for (i, &x) in s.iter().enumerate() {
+        if x > 127 { return None; }
+        match x {
+            10 => {
+                if let Some(tab) = split { if digit { count += 1; row(start,tab,i); } }
+                start = i + 1; split = None; digit = false;
+            }
+            9 if split.is_none() => split = Some(i),
+            48..=57 if split.is_some() => digit = true,
+            _ => {}
+        }
+    }
+    if let Some(tab) = split { if digit { count += 1; row(start,tab,s.len()); } }
+    Some(count)
 }
+
+fn count_rows(s:&[u16])->Option<i32>{ scan_rows(s,|_,_,_|{}) }
+
+fn contact_offsets(s: &[u16], out: &mut [i32]) -> bool {
+    if out.len()%3 != 0 || out.len()/3 > MAX_ROWS { return false; }
+    let mut i = 0;
+    // JNI counted this immutable String before allocating output. Recheck bounds
+    // and actual count in the second pass; an invalid result is never returned.
+    scan_rows(s, |start, tab, end| {
+        if let Some(row) = out.get_mut(i..i+3) {
+            row[0] = start as i32; row[1] = tab as i32; row[2] = end as i32;
+        }
+        i += 3;
+    }).is_some() && i == out.len()
+}
+
 // SAFETY: verified JNI UTF-16 array length, read-only for callback lifetime.
 #[unsafe(no_mangle)] pub unsafe extern "C" fn contact_count(p:*const u16,n:usize)->i32{
  if n>LIMIT || p.is_null(){return -1}
  count_rows(unsafe{core::slice::from_raw_parts(p,n)}).unwrap_or(-1)
 }
+
+// SAFETY: JNI passes separate typed, bounded String and IntArray buffers,
+// releases both before returning; no pointer is retained.
+#[unsafe(no_mangle)] pub unsafe extern "C" fn contact_row_offsets(p:*const u16,n:usize,out:*mut i32,total:usize)->i32 {
+    if n>LIMIT || p.is_null() || out.is_null() || total>MAX_ROWS*3 {return 0}
+    contact_offsets(unsafe{core::slice::from_raw_parts(p,n)},unsafe{core::slice::from_raw_parts_mut(out,total)}) as i32
+}
+
 #[cfg(test)]mod tests{use super::*;fn c(s:&str)->Option<i32>{count_rows(&s.encode_utf16().collect::<Vec<_>>())}
 #[test]fn rows(){assert_eq!(c("a\t1\nno\n9\tfoo\nx\t\t5"),Some(2));assert_eq!(c("123\nabc\t\n"),Some(0));assert_eq!(c("\t9\n\n\t0\n"),Some(2));assert_eq!(c(""),Some(0));}
 #[test]fn rejected(){assert_eq!(c("N\t١"),None);assert_eq!(c("é\t123"),None);assert_eq!(unsafe{contact_count(std::ptr::null(),1)},-1);}
+#[test]fn offsets() {
+    let data:Vec<u16>="a\t1\nignore\tx\n\t\t3".encode_utf16().collect();
+    let mut result=[-1;6];assert!(contact_offsets(&data,&mut result));assert_eq!(result,[0,1,3,13,13,16]);
+    let mut wrong=[77;3];assert!(!contact_offsets(&data,&mut wrong));
+    let data:Vec<u16>="a\t١".encode_utf16().collect();assert!(!contact_offsets(&data,&mut wrong));
+}
 }
 
 // Bounded model score batch; no names/numbers or Android calendar information crosses JNI.

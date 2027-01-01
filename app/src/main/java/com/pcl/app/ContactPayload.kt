@@ -88,9 +88,34 @@ internal object ContactPayload {
         }
     }
 
-    fun parse(data: String): List<Contact> = buildList {
-        rows(data) { start, split, end ->
-            add(Contact(data.substring(start, split).trim(), data.substring(split + 1, end).trim()))
+    fun parse(data: String, nativeEnabled: Boolean = true): List<Contact> {
+        if (nativeEnabled && NativeApp.AVAILABLE && data.length in 4096..MAX_CHARS) {
+            val indices = try { NativeApp.contactRows(data) } catch (_: LinkageError) { null }
+            if (indices != null && indices.size % 3 == 0 && indices.size <= 300_000) {
+                var previous = -1
+                var valid = true
+                for (i in indices.indices step 3) {
+                    val start = indices[i]
+                    val split = indices[i + 1]
+                    val end = indices[i + 2]
+                    if (start <= previous || start < 0 || split < start || end <= split || end > data.length ||
+                        data[split] != '\t' || (end < data.length && data[end] != '\n') ||
+                        (start > 0 && data[start - 1] != '\n')) {
+                        valid = false
+                        break
+                    }
+                    previous = end
+                }
+                if (valid) return List(indices.size / 3) { row ->
+                    val i = row * 3
+                    Contact(data.substring(indices[i], indices[i+1]).trim(), data.substring(indices[i+1]+1, indices[i+2]).trim())
+                }
+            }
+        }
+        return buildList {
+            rows(data) { start, split, end ->
+                add(Contact(data.substring(start, split).trim(), data.substring(split + 1, end).trim()))
+            }
         }
     }
 

@@ -55,6 +55,12 @@ public final class NativeProbe extends Instrumentation {
         java.lang.reflect.Method m=bridge.getMethod("countContacts",String.class);
         check(((Integer)m.invoke(null,sample))==2000,"ASCII contact count");
         check(((Integer)m.invoke(null,"fake\t١"))==-1,"Unicode fallback");
+        java.lang.reflect.Method rows=bridge.getMethod("contactRows",String.class);
+        int[] offsets=(int[])rows.invoke(null,sample);
+        check(offsets.length==6000 && java.util.Arrays.equals(java.util.Arrays.copyOfRange(offsets,0,3),new int[]{0,4,8}),"ASCII contact row offsets");
+        check(rows.invoke(null,"fake\t١")==null,"Unicode framing fallback");
+        check(rows.invoke(null,"\t1\n".repeat(100001))==null,"bounded native row count");
+        Log.i("N2K02-NativeSmoke","Verified native contact snapshot framing");
         java.lang.reflect.Method predict=bridge.getMethod("predictScores",double[].class,int[].class,int[].class,double[].class);
         double[] scores=new double[2];
         check(Boolean.TRUE.equals(predict.invoke(null,new double[]{0,0,1,0,1,0,0,1,2,0},new int[]{1,2},new int[]{0,1},scores)),"predict model native");
