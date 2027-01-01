@@ -1,0 +1,9 @@
+[package]
+name = "pcl_secure_transport"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+snow = { version = "=0.10.3", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-blake2", "use-getrandom"] }
+zeroize = "=1.9.0"
