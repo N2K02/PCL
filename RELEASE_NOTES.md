@@ -1,5 +1,7 @@
 ## Experimental
-- Changed: Existing call authorization, acknowledged remote ownership and ambiguous-call safeguards use the native Rust policy engine when available.
+- Changed: Call authorization decisions use the native Rust engine when available.
+- Changed: Remote call ownership and acknowledgement timing use the same native policy.
+- Changed: Call waiting and ambiguous-call safeguards use native state decisions with the existing fallback.
 
 ## Stable
 - Improved: Contact synchronization and bounded contact-file processing between Gateway and Remote.
@@ -9,3 +11,4 @@
 - Improved: Shared app updater and verified download handling.
 - Improved: Active controls follow Android system Material You colors while dark surfaces stay charcoal.
 - Fixed: Dashboard call actions use clear, consistent semantic colors and comfortable touch targets.
+- Changed: Call authorization, ownership and concurrency decisions use the native Rust policy engine.
