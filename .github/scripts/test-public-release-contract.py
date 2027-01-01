@@ -3,10 +3,31 @@
 from pathlib import Path
 import re
 import unittest
+import xml.etree.ElementTree as ET
+from neutral_palette import self_test as neutral_self_test
 
 ROOT = Path(__file__).resolve().parents[2]
 
 class PublicReleaseContract(unittest.TestCase):
+    def test_neutral_frame_rejects_navy_and_light(self):
+        neutral_self_test()
+
+    def test_framework_window_respects_night_mode(self):
+        res = ROOT / "app/src/main/res"
+        day = ET.parse(res / "values/themes.xml").getroot().find("style")
+        night = ET.parse(res / "values-night/themes.xml").getroot().find("style")
+        self.assertEqual(day.get("name"), "Theme.PCL")
+        self.assertEqual(night.get("name"), day.get("name"))
+        self.assertIn("Light.NoActionBar", day.get("parent"))
+        self.assertNotIn("Light.", night.get("parent"))
+        roles = {item.get("name"): item.text for item in night.findall("item")}
+        self.assertEqual(roles["android:windowBackground"], "#101010")
+        self.assertEqual(roles["android:statusBarColor"], "#171717")
+        self.assertEqual(roles["android:navigationBarColor"], "#202020")
+        self.assertEqual(roles["android:colorAccent"], "#DCDCDC")
+        self.assertEqual(roles["android:windowLightStatusBar"], "false")
+        self.assertEqual(roles["android:windowLightNavigationBar"], "false")
+
     def test_token_free_source(self):
         for p in (ROOT / '.github/workflows').glob('*.yml'):
             source = p.read_text()
@@ -17,8 +38,8 @@ class PublicReleaseContract(unittest.TestCase):
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'\bimplementation\s*\(\s*"dev\.n2k02:updater:([^"]+)"\s*\)', build)
-        self.assertEqual(versions, ["0.1.0-exp-c34ddeea1260"])
-        self.assertIn("54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94", build)
+        self.assertEqual(versions, ["0.1.0-exp-80a6fbed752f"])
+        self.assertIn("04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc", build)
         self.assertIn("0.1.0-exp-0da0bf8b156e", build)
         self.assertIn("274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7", build)
         self.assertIn('dependsOn(verifySharedUpdateArtifacts)', build)
