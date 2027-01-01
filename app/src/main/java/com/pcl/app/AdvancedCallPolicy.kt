@@ -25,20 +25,16 @@ internal data class AdvancedSnapshot(val revision:Long,val calls:List<AdvancedCa
     fun wire():String=calls.joinToString(";"){"${it.id},${it.state},${it.mask}"}
     companion object {
         fun parse(revision:String,body:String):AdvancedSnapshot? {
-            val rev=revision.toLongOrNull()?.takeIf{it>0}?:return null
-            if(body.length>512)return null
-            if(body.isEmpty())return AdvancedSnapshot(rev,emptyList())
-            val rows=body.split(";")
-            if(rows.size>8)return null
-            val calls=rows.map{row->
-                val parts=row.split(",");if(parts.size!=3)return null
-                val id=parts[0].toLongOrNull()?.takeIf{it>0}?:return null
-                val state=parts[1].toIntOrNull()?.takeIf{it in 1..4}?:return null
-                val mask=parts[2].toIntOrNull()?.takeIf{it in 0..AdvancedCallPolicy.ALL}?:return null
-                AdvancedCall(id,state,mask)
+            if(!NativeApp.AVAILABLE||revision.length !in 1..19||body.length>512)return null
+            val data=try{NativeApp.advancedSnapshot(revision,body)}catch(_:LinkageError){null}
+                catch(_:SecurityException){null}?:return null
+            if(data.size !in 1..25||(data.size-1)%3!=0||data[0]<=0)return null
+            val calls=ArrayList<AdvancedCall>((data.size-1)/3)
+            for(i in 1 until data.size step 3){
+                if(data[i]<=0||data[i+1] !in 1L..4L||data[i+2] !in 0L..127L)return null
+                calls.add(AdvancedCall(data[i],data[i+1].toInt(),data[i+2].toInt()))
             }
-            if(calls.map{it.id}.toSet().size!=calls.size)return null
-            return AdvancedSnapshot(rev,calls)
+            return AdvancedSnapshot(data[0],calls)
         }
     }
 }

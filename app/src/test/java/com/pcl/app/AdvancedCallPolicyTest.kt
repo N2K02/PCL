@@ -26,11 +26,32 @@ class AdvancedCallPolicyTest {
     }
     @Test fun boundedSnapshotRejectsMalformedAndDuplicateCalls(){
         val s=AdvancedSnapshot(2,listOf(AdvancedCall(7,1,49),AdvancedCall(9,2,36)))
+        if(System.getProperty("n2k02.native.required")=="true")assertTrue(NativeApp.AVAILABLE)
+        if(!NativeApp.AVAILABLE){
+            assertNull(AdvancedSnapshot.parse("2",s.wire()))
+            return
+        }
         assertEquals(s,AdvancedSnapshot.parse("2",s.wire()))
         assertEquals(emptyList<AdvancedCall>(),AdvancedSnapshot.parse("3","")!!.calls)
         for(bad in listOf("0,1,1","7,5,1","7,1,128","7,1,1;7,2,2","7,1","x".repeat(513),
             (1..9).joinToString(";"){"${it},1,1"}))assertNull(AdvancedSnapshot.parse("2",bad))
         assertNull(AdvancedSnapshot.parse("0",""))
+        for(bad in listOf("01,1,1","+1,1,1","１,1,1","1,1,00","1,1,1;","9223372036854775808,1,1"))
+            assertNull(AdvancedSnapshot.parse("2",bad))
+        for(bad in listOf("01","+1","１","9223372036854775808",""))assertNull(AdvancedSnapshot.parse(bad,""))
+        val max=AdvancedSnapshot(Long.MAX_VALUE,listOf(AdvancedCall(Long.MAX_VALUE,4,127)))
+        assertEquals(max,AdvancedSnapshot.parse(max.revision.toString(),max.wire()))
+    }
+    @Test fun nativeSnapshotsRoundTripCanonicalSyntheticRows(){
+        if(System.getProperty("n2k02.native.required")=="true")assertTrue(NativeApp.AVAILABLE)
+        if(!NativeApp.AVAILABLE)return
+        val rng=kotlin.random.Random(983)
+        repeat(2000){
+            val ids=(1L..100L).shuffled(rng).take(rng.nextInt(9))
+            val s=AdvancedSnapshot(rng.nextLong(1,Long.MAX_VALUE),
+                ids.map{AdvancedCall(it,rng.nextInt(1,5),rng.nextInt(128))})
+            assertEquals(s,AdvancedSnapshot.parse(s.revision.toString(),s.wire()))
+        }
     }
     @Test fun snapshotAndRequestSequenceCannotBeReplayed(){
         val a=AdvancedSession()

@@ -11,6 +11,7 @@ public final class NativeApp {
     static native int voiceStreamEncode(long handle, short[] pcm, byte[] output);
     static native boolean voiceStreamPush(long handle, byte[] packet);
     static native int voiceStreamRender(long handle, short[] output);
+    static native long[] advancedSnapshot(String revision, String body);
     static native int advancedPolicy(int op, int state, int caps, int eligible, int argument);
     static native boolean voiceTone(short[] output);
     static native boolean voiceLoopback(short[] input, short[] output, float[] metrics);

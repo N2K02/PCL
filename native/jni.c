@@ -208,3 +208,23 @@ JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_voiceStreamRender(JNIEnv *env,
  if(n>=0)(*env)->SetShortArrayRegion(env,output,0,320,data);
  return (*env)->ExceptionCheck(env)?-1:n;
 }
+
+extern int32_t advanced_snapshot(const uint16_t*,size_t,const uint16_t*,size_t,int64_t*);
+JNIEXPORT jlongArray JNICALL Java_com_pcl_app_NativeApp_advancedSnapshot(JNIEnv* env,jclass cls,jstring revision,jstring body){
+ (void)cls;
+ if(!revision||!body)return NULL;
+ jsize rn=(*env)->GetStringLength(env,revision),bn=(*env)->GetStringLength(env,body);
+ if(rn<1||rn>19||bn<0||bn>512)return NULL;
+ jchar rev[19],text[512];
+ (*env)->GetStringRegion(env,revision,0,rn,rev);
+ if((*env)->ExceptionCheck(env))return NULL;
+ if(bn>0)(*env)->GetStringRegion(env,body,0,bn,text);
+ if((*env)->ExceptionCheck(env))return NULL;
+ int64_t decoded[25];
+ int32_t n=advanced_snapshot((const uint16_t*)rev,(size_t)rn,(const uint16_t*)text,(size_t)bn,decoded);
+ if(n<1||n>25||(n-1)%3!=0)return NULL;
+ jlong values[25];for(int32_t i=0;i<n;i++)values[i]=(jlong)decoded[i];
+ jlongArray result=(*env)->NewLongArray(env,n);
+ if(result)(*env)->SetLongArrayRegion(env,result,0,n,values);
+ return result;
+}

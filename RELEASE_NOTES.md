@@ -1,11 +1,7 @@
 ## Experimental
-- Fixed: Manual installation is blocked during local or linked calls, including uncertain Telecom state.
-- Fixed: Local calls can select an available SIM and answer or decline directly from the incoming notification.
-- Fixed: Remote swap and conference confirmation requires actual changed call topology.
-- Changed: Live call audio stays disabled pending two-phone verification; the local Rust audio test remains available.
-- Improved: Remote cellular audio requires one verified active non-conference call, including all unfiltered Telecom call states.
-- Fixed: Call audio consent and active sessions are tied to the exact call snapshot revision; changes revoke consent.
-- Improved: Privileged cellular audio authorization is blocked while the phone is locked.
+- Improved: Advanced call snapshots decode and validate in the Rust wire engine.
+- Fixed: Invalid, ambiguous or overflowing call identifiers and duplicate records fail closed.
+- Added: Regression tests for canonical snapshots, malformed records and numeric boundaries.
 
 ## Stable
 - Improved: Contact synchronization, bounded command scheduling and connection testing between Gateway and Remote.
