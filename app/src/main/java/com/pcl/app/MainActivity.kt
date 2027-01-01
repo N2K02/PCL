@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val REQUEST_SETUP = 1
         const val REQUEST_START = 2
+        const val REQUEST_AUDIO_TEST = 92
     }
     private lateinit var prefs: SharedPreferences
     private var revision by mutableIntStateOf(0)
@@ -90,6 +91,32 @@ class MainActivity : ComponentActivity() {
     private var contactSnapshot by mutableStateOf(ContactSnapshot(emptyList(), NameBook(emptyList())))
     private val contactLoads = ContactLoadGeneration()
     private var loadedContactsVersion = -1
+    private var audioTest: LocalAudioTest? = null
+    private var audioTesting by mutableStateOf(false)
+    private var audioTestStatus by mutableStateOf("Not tested")
+    private var audioTestGeneration = 0L
+
+    private fun startAudioTest(microphone: Boolean) {
+        if (audioTesting) return
+        if (microphone && !granted(Manifest.permission.RECORD_AUDIO)) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO_TEST)
+            return
+        }
+        val id = ++audioTestGeneration
+        audioTesting = true
+        audioTestStatus = if (microphone) "Speak normally for two seconds…" else "Playing a short test tone…"
+        val test = LocalAudioTest(applicationContext, microphone) { message ->
+            runOnUiThread {
+                if (id == audioTestGeneration && !isDestroyed) {
+                    audioTest = null
+                    audioTesting = false
+                    audioTestStatus = message
+                }
+            }
+        }
+        audioTest = test
+        test.start()
+    }
     /** A tab asked for by a notification (the missed-call one opens Calls). */
     private var requestedTab by mutableStateOf<MainTab?>(null)
 
@@ -142,12 +169,18 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        audioTest?.cancel()
         Hub.listener = null
         super.onPause()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_AUDIO_TEST) {
+            audioTestStatus = if (granted(Manifest.permission.RECORD_AUDIO)) "Microphone permission granted. Tap Test microphone."
+                else "Optional microphone permission not granted."
+            return
+        }
         loadDevices()
         if (role == LinkService.ROLE_REMOTE) loadContacts()
         refresh()
@@ -542,6 +575,23 @@ class MainActivity : ComponentActivity() {
                         } else {
                             Text("Connect to view app traffic rates.", style = MaterialTheme.typography.bodyMedium)
                         }
+                    }
+                }
+
+                if (screen == MainTab.HOME && setupReady) {
+                    SectionCard(title = "Audio diagnostics", subtitle = "Local microphone, output and Rust voice codec; never captures SIM calls", icon = Icons.Default.Radio) {
+                        Text(audioTestStatus, style = MaterialTheme.typography.bodySmall)
+                        val idle = (service?.callState ?: LinkService.CALL_IDLE) == LinkService.CALL_IDLE
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { startAudioTest(true) },
+                                enabled = !audioTesting && idle && NativeApp.AVAILABLE,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Test microphone") }
+                            OutlinedButton(onClick = { startAudioTest(false) },
+                                enabled = !audioTesting && idle && NativeApp.AVAILABLE,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Test output") }
+                        }
+                        if (audioTesting) TextButton(onClick = { audioTest?.cancel() },
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel test") }
                     }
                 }
 

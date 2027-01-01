@@ -43,7 +43,7 @@ The Bluetooth link carries SIM call state, contacts and commands. It does **not*
 
 While the link is on, PCL tries to restart by itself after the phone reboots, after an update, or if Android stops it. **Stop** or **Quit** turns that off until you press Start again.
 
-PCL needs Android 8.0 or newer. It never needs the microphone.
+PCL needs Android 8.0 or newer. Ordinary call control never needs microphone access. The optional foreground microphone test requests it only on demand.
 
 ## Features
 
@@ -155,3 +155,7 @@ managed→native median wall 3.89→1.84ms, CPU 3.88→1.84ms and JVM allocated 
 ### Optional application-layer Bluetooth encryption (experimental)
 
 With both phones updated, stop both links, select the paired peer on each Home screen, generate a random pairing key on one phone and enter that exact key on the other. Transfer the key privately; it is a 32-byte random secret, not a password or PIN. Start both links. The Home card reports when the authenticated Rust Noise transport is active. This uses Noise NNpsk0 (X25519, ChaCha20-Poly1305, BLAKE2s) and a fresh session per connection above secure RFCOMM. The key is stored per selected peer, wrapped by Android Keystore. When configured, handshake or record authentication failure closes the link; there is no automatic downgrade. Explicitly removing the extra encryption on both devices returns to standard secure RFCOMM. No QR camera permission, internet service, or cellular audio capture is added.
+
+### Local audio diagnostics (experimental)
+
+Home provides a two-second microphone level and Rust codec test, and a short synthesized Rust/Opus output test on the existing media route. No microphone samples are stored, played back or transmitted. Tests stop when the activity leaves the foreground or a call/communication session begins. They do not capture cellular-call PCM or imply that two-way SIM audio is supported on the device.

@@ -10,6 +10,8 @@
     <!-- Optional post-call SIM enrichment. This is hard-restricted on modern Android;
          a compatible installer must allowlist it. No core calling feature depends on it. -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!-- Optional, foreground-only local audio diagnostics. Never used by LinkService. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />

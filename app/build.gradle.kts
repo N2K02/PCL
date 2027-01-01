@@ -212,7 +212,7 @@ val buildNativeApp by tasks.registering(Exec::class) {
     val source = rootProject.layout.projectDirectory.dir("native")
     val destination = layout.buildDirectory.dir("generated/nativeAppJni")
     workingDir(source.asFile)
-    inputs.files(fileTree(source.asFile) { include("src/**", "secure-transport/src/**", "secure-transport/Cargo.toml", "secure-transport/Cargo.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build-android.sh", "jni.c") })
+    inputs.files(fileTree(source.asFile) { include("src/**", "secure-transport/src/**", "secure-transport/Cargo.toml", "secure-transport/Cargo.lock", "voice-engine/src/**", "voice-engine/Cargo.toml", "voice-engine/Cargo.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build-android.sh", "jni.c") })
     outputs.dir(destination)
     commandLine("bash", source.file("build-android.sh").asFile.absolutePath, destination.get().asFile.absolutePath)
 }
@@ -226,7 +226,7 @@ if (System.getProperty("os.name").startsWith("Linux")) {
     val buildHostNativeApp by tasks.registering(Exec::class) {
         dependsOn(buildNativeApp)
         val source = rootProject.layout.projectDirectory.dir("native")
-        inputs.files(fileTree(source.asFile) { include("src/**", "secure-transport/src/**", "secure-transport/Cargo.toml", "secure-transport/Cargo.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "test-host.sh", "jni.c") })
+        inputs.files(fileTree(source.asFile) { include("src/**", "secure-transport/src/**", "secure-transport/Cargo.toml", "secure-transport/Cargo.lock", "voice-engine/src/**", "voice-engine/Cargo.toml", "voice-engine/Cargo.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "test-host.sh", "jni.c") })
         outputs.dir(hostNativeOutput)
         commandLine("bash", source.file("test-host.sh").asFile.absolutePath, hostNativeOutput.get().asFile.absolutePath)
     }

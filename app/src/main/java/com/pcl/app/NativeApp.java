@@ -6,6 +6,8 @@ public final class NativeApp {
     public static final boolean AVAILABLE;
     static { boolean ok; try { System.loadLibrary("n2k02_app_native"); ok = true; }
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
+    static native boolean voiceTone(short[] output);
+    static native boolean voiceLoopback(short[] input, short[] output, float[] metrics);
     static native long newSecureSession(byte[] secret, boolean initiator);
     static native int secureStep(long handle, int op, byte[] input, byte[] output);
     static native void closeSecureSession(long handle);

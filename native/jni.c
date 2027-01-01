@@ -146,3 +146,27 @@ JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_secureStep(JNIEnv *env,jclass 
 JNIEXPORT void JNICALL Java_com_pcl_app_NativeApp_closeSecureSession(JNIEnv *env,jclass cls,jlong h){
  (void)env;(void)cls;secure_session_free((void*)(uintptr_t)h);
 }
+
+extern int32_t voice_loopback(const int16_t*,size_t,int16_t*,float*);
+extern int32_t voice_tone(int16_t*,size_t);
+JNIEXPORT jboolean JNICALL Java_com_pcl_app_NativeApp_voiceLoopback(JNIEnv *env,jclass cls,jshortArray input,jshortArray output,jfloatArray metrics){
+ (void)cls;if(!input||!output||!metrics||(*env)->IsSameObject(env,input,output))return JNI_FALSE;
+ jsize n=(*env)->GetArrayLength(env,input);
+ if(n<320||n>32000||n%320||(*env)->GetArrayLength(env,output)!=n||(*env)->GetArrayLength(env,metrics)!=7)return JNI_FALSE;
+ jshort *src=(*env)->GetShortArrayElements(env,input,NULL);if(!src)return JNI_FALSE;
+ jshort *dst=(*env)->GetShortArrayElements(env,output,NULL);
+ jfloat results[7];jint ok=dst?voice_loopback(src,(size_t)n,dst,results):0;
+ if(dst)(*env)->ReleaseShortArrayElements(env,output,dst,ok?0:JNI_ABORT);
+ (*env)->ReleaseShortArrayElements(env,input,src,JNI_ABORT);
+ if(ok)(*env)->SetFloatArrayRegion(env,metrics,0,7,results);
+ return ok&&!(*env)->ExceptionCheck(env)?JNI_TRUE:JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL Java_com_pcl_app_NativeApp_voiceTone(JNIEnv *env,jclass cls,jshortArray output){
+ (void)cls;if(!output)return JNI_FALSE;
+ jsize n=(*env)->GetArrayLength(env,output);
+ if(n<320||n>32000||n%320)return JNI_FALSE;
+ jshort *dst=(*env)->GetShortArrayElements(env,output,NULL);if(!dst)return JNI_FALSE;
+ jint ok=voice_tone(dst,(size_t)n);
+ (*env)->ReleaseShortArrayElements(env,output,dst,ok?0:JNI_ABORT);
+ return ok&&!(*env)->ExceptionCheck(env)?JNI_TRUE:JNI_FALSE;
+}

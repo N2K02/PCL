@@ -361,3 +361,5 @@ mod call_policy;
 mod link_policy;
 
 mod secure_jni;
+
+mod voice_jni;

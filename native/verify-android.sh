@@ -39,3 +39,4 @@ grep -F 'Verified production Rust dial search' "$dir/native-marker.txt"
 
 grep -F 'Verified native updater metadata scanner' "$dir/native-marker.txt"
 grep -F 'Verified Rust Noise encrypted transport' "$dir/native-marker.txt"
+grep -F 'Verified Rust DSP and Opus voice loopback' "$dir/native-marker.txt"

@@ -133,6 +133,16 @@ public final class NativeProbe extends Instrumentation {
         }
     }
     private static void verify(Class<?> bridge) throws Exception {
+        var tone=bridge.getDeclaredMethod("voiceTone",short[].class);
+        var loop=bridge.getDeclaredMethod("voiceLoopback",short[].class,short[].class,float[].class);
+        tone.setAccessible(true);loop.setAccessible(true);
+        short[] original=new short[9600],processed=new short[9600];float[] metrics=new float[7];
+        check(Boolean.TRUE.equals(tone.invoke(null,(Object)original)),"native test tone");
+        check(original[0]==0&&original[9599]==0,"native smooth tone edges");
+        check(Boolean.TRUE.equals(loop.invoke(null,original,processed,metrics)),"native actual Opus loopback");
+        check(metrics[0]>.05&&metrics[1]<.13&&metrics[3]>.01&&metrics[4]<=1&&metrics[6]>0,"native voice metrics");
+        check(Boolean.FALSE.equals(loop.invoke(null,original,original,metrics)),"native PCM alias rejected");
+        Log.i("N2K02-NativeSmoke","Verified Rust DSP and Opus voice loopback");
         var newSecure=bridge.getDeclaredMethod("newSecureSession",byte[].class,boolean.class);
         var secureStep=bridge.getDeclaredMethod("secureStep",long.class,int.class,byte[].class,byte[].class);
         var closeSecure=bridge.getDeclaredMethod("closeSecureSession",long.class);
