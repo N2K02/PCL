@@ -56,17 +56,19 @@ impl EchoReducer {
         self.history[self.at] = reference;
         let mut predicted = 0.0;
         let mut power = 0.0001;
-        for i in 0..TAPS {
-            let x = self.history[(self.at+TAPS-i)%TAPS];
-            predicted += self.weights[i] * x;
+        // Same newest-to-oldest order, split at the ring boundary once
+        // instead of computing a circular index for every coefficient.
+        let (before, after) = self.history.split_at(self.at + 1);
+        let history = before.iter().rev().chain(after.iter().rev());
+        for (&weight, &x) in self.weights.iter().zip(history.clone()) {
+            predicted += weight * x;
             power += x*x;
         }
         let error = (mic-predicted).clamp(-1.5,1.5);
         if adapt && power > 0.001 {
             let scale = 0.12 * error / power;
-            for i in 0..TAPS {
-                let x = self.history[(self.at+TAPS-i)%TAPS];
-                self.weights[i] = (self.weights[i] + scale*x).clamp(-2.0,2.0);
+            for (weight, &x) in self.weights.iter_mut().zip(history) {
+                *weight = (*weight + scale*x).clamp(-2.0,2.0);
             }
         }
         self.at = (self.at+1)%TAPS;
@@ -98,9 +100,12 @@ impl VoiceDsp {
             self.has_reference = reference.is_some();
         }
         let mut samples = [0.0f32; FRAME_SAMPLES];
-        let mic_level = levels(input).rms;
-        let reference_level = reference.map_or(0.0, |r| levels(r).rms);
-        let adapt = reference_level > 0.008 && mic_level < reference_level*1.5;
+        // Without an aligned reference adaptation is disabled. Avoid
+        // an otherwise unused mic-level pass (including its square root).
+        let adapt = reference.is_some_and(|r| {
+            let reference_level = levels(r).rms;
+            reference_level > 0.008 && levels(input).rms < reference_level*1.5
+        });
         let mut sum=0.0;
         for i in 0..FRAME_SAMPLES {
             let mut x = input[i] as f32 / 32768.0;
@@ -265,6 +270,54 @@ impl JitterBuffer {
         for i in 0..20{dsp.process(&sine(1.0,i),None,&mut out)}
         assert!(levels(&out).peak<=0.93);
         assert_eq!(levels(&out).clipped,0);
+    }
+    // Test-only original modulo implementation to verify every coefficient,
+    // prediction and adaptation update retains its exact floating-point bits.
+    fn echo_reference(e: &mut EchoReducer, mic: f32, reference: f32, adapt: bool) -> f32 {
+        e.history[e.at] = reference;
+        let mut predicted = 0.0;
+        let mut power = 0.0001;
+        for i in 0..TAPS {
+            let x = e.history[(e.at+TAPS-i)%TAPS];
+            predicted += e.weights[i] * x;
+            power += x*x;
+        }
+        let error = (mic-predicted).clamp(-1.5,1.5);
+        if adapt && power > 0.001 {
+            let scale = 0.12 * error / power;
+            for i in 0..TAPS {
+                let x = e.history[(e.at+TAPS-i)%TAPS];
+                e.weights[i] = (e.weights[i] + scale*x).clamp(-2.0,2.0);
+            }
+        }
+        e.at = (e.at+1)%TAPS;
+        error
+    }
+    #[test]fn split_ring_matches_original_echo_at_every_wrap_position() {
+        let mut a=EchoReducer::default();let mut b=EchoReducer::default();
+        let mut rng=42u32;
+        for i in 0..TAPS*32 {
+            rng=rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            let reference=if i<TAPS*2 {0.0} else {(rng>>16) as i16 as f32/32768.0};
+            rng=rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            let mic=(rng>>16) as i16 as f32/32768.0;
+            let adapt=i%7!=0;
+            assert_eq!(a.sample(mic,reference,adapt).to_bits(),echo_reference(&mut b,mic,reference,adapt).to_bits());
+            assert_eq!(a.at,b.at);
+            assert_eq!(a.history.map(f32::to_bits),b.history.map(f32::to_bits));
+            assert_eq!(a.weights.map(f32::to_bits),b.weights.map(f32::to_bits));
+        }
+    }
+    #[test]fn absent_reference_remains_inactive_and_resets_previous_echo() {
+        let mut dsp=VoiceDsp::default();let mut out=[0;FRAME_SAMPLES];
+        let reference=sine(0.2,0);
+        dsp.process(&reference,Some(&reference),&mut out);
+        assert!(dsp.has_reference);
+        dsp.process(&reference,None,&mut out);
+        assert!(!dsp.has_reference);
+        assert_eq!(dsp.echo.at,0);
+        assert_eq!(dsp.echo.weights,[0.0;TAPS]);
+        assert_eq!(dsp.echo.history,[0.0;TAPS]);
     }
     #[test]fn aligned_echo_reduces_residual() {
         let mut echo=EchoReducer::default();
