@@ -99,30 +99,23 @@ public final class NativeProbe extends Instrumentation {
             check(!(Boolean)track.invoke(guard,"IDLE"),"first idle ends suppression without tracking");
             check((Boolean)track.invoke(guard,"RINGING"),"next call may be tracked");
             Log.i("N2K02-NativeSmoke","Verified production Rust contact receive and ring/reconnect state");
-            // The new updater depends on regular NetworkCore. Exercise the actual
-            // target classloader's native planner rather than a Kotlin fallback.
+            // Verify an actual retained native method in the isolated profile.
             Class<?> core=Class.forName("dev.n2k02.networkcore.RustCore",true,loader);
             check(core.getClassLoader()==loader,"NetworkCore target classloader");
             Object singleton=core.getField("INSTANCE").get(null);
             check(Boolean.TRUE.equals(core.getMethod("getAvailable").invoke(singleton)),"NetworkCore native unavailable");
-            long[] plan=(long[])core.getMethod("plan",long.class,int.class,long.class).invoke(null,11L,3,1L);
-            check(java.util.Arrays.equals(plan,new long[]{0L,4L,4L,8L,8L,11L}),"NetworkCore actual native range planner");
-            Log.i("N2K02-NativeSmoke","Verified transitive NetworkCore native planner");
-            // The exact shared updater AAR now includes a native JSON bounds scanner.
-            // Exercise its private JNI entry in the *actual signed target*, using invented metadata.
-            Class<?> scanner=Class.forName("dev.n2k02.updater.NativeMetadataScanner",true,loader);
-            check(scanner.getClassLoader()==loader,"Updater target classloader");
-            var scan=scanner.getDeclaredMethod("nativeScan",String.class,int.class,java.nio.ByteBuffer.class);
-            scan.setAccessible(true);
-            var metadata=java.nio.ByteBuffer.allocateDirect(800).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-            check(((Integer)scan.invoke(null,"{\"x\":1}",0,metadata))==0,"updater object scanner");
-            String feed="[ {\"x\":1}, {\"x\":2} ]";
-            check(((Integer)scan.invoke(null,feed,1,metadata))==2,"updater array scanner");
-            check(feed.substring(metadata.getInt(0),metadata.getInt(4)).equals("{\"x\":1}") &&
-                feed.substring(metadata.getInt(8),metadata.getInt(12)).equals("{\"x\":2}"),"updater JSON span offsets");
-            check(((Integer)scan.invoke(null,"[{",1,metadata))==-1,"updater malformed metadata fails closed");
-            check(((Integer)scan.invoke(null,"{}",0,java.nio.ByteBuffer.allocate(800)))==-2,"updater invalid buffer rejected");
-            Log.i("N2K02-NativeSmoke","Verified native updater metadata scanner");
+            var validate=core.getMethod("validate",int.class,String.class,long.class,String.class,long.class,long.class,long.class,String.class,String.class);
+            check(Boolean.TRUE.equals(validate.invoke(null,206,"bytes 0-4/10",5L,"",0L,5L,10L,"\"tag\"","\"tag\"")),"native valid range");
+            check(Boolean.FALSE.equals(validate.invoke(null,200,"bytes 0-4/10",5L,"",0L,5L,10L,"\"tag\"","\"tag\"")),"native rejects invalid status");
+            try {
+                core.getMethod("plan",long.class,int.class,long.class);
+                throw new AssertionError("full engine planner present");
+            } catch (NoSuchMethodException expected) { /* slim only */ }
+            try {
+                Class.forName("dev.n2k02.updater.NativeMetadataScanner",false,loader);
+                throw new AssertionError("obsolete metadata scanner present");
+            } catch (ClassNotFoundException expected) { /* managed-only updater */ }
+            Log.i("N2K02-NativeSmoke","Verified lightweight NetworkCore native range validation");
             Log.i("N2K02-NativeSmoke","Native kernel loaded and validated");
             result.putString("stream","\nNATIVE_ASSERTIONS_PASSED\n");
             finish(Activity.RESULT_OK,result);

@@ -33,11 +33,10 @@ test "$status" = 0
 grep -F 'NATIVE_ASSERTIONS_PASSED' "$dir/results.txt"
 grep -F 'INSTRUMENTATION_CODE: -1' "$dir/results.txt"
 grep -F 'Native kernel loaded and validated' "$dir/native-marker.txt"
-grep -F 'Verified transitive NetworkCore native planner' "$dir/native-marker.txt"
+grep -F 'Verified lightweight NetworkCore native range validation' "$dir/native-marker.txt"
 grep -F 'Verified native contact snapshot framing' "$dir/native-marker.txt"
 grep -F 'Verified production Rust dial search' "$dir/native-marker.txt"
 
-grep -F 'Verified native updater metadata scanner' "$dir/native-marker.txt"
 grep -F 'Verified Rust Noise encrypted transport' "$dir/native-marker.txt"
 grep -F 'Verified Rust DSP and Opus voice loopback' "$dir/native-marker.txt"
 grep -F 'Verified Rust advanced call authorization' "$dir/native-marker.txt"

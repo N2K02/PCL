@@ -16,7 +16,7 @@ class UpdaterVersionContractTest {
         val versions = Regex("""\bimplementation\s*\(\s*"dev\.n2k02:updater:([^"]+)"\s*\)""")
             .findAll(gradle).map { it.groupValues[1] }.toList()
         return versions.size == 1 && versions.all { version ->
-            if (version == "0.1.0-exp-f5b2db900457") return@all true
+            if (version == "0.1.0-exp-118da9bb39a9") return@all true
             val parts = version.split('.').mapNotNull { it.toIntOrNull() }
             parts.size == 3 && Regex("""\d+\.\d+\.\d+""").matches(version) &&
                 (parts[0] > 0 || parts[1] > 1 || (parts[1] == 1 && parts[2] >= 39))
@@ -26,10 +26,12 @@ class UpdaterVersionContractTest {
     @Test fun projectUsesOnePinnedCompactUpdater() {
         val gradle = projectFile("app/build.gradle.kts").readText()
         assertTrue("Use one pinned compatible updater", usesCompactUpdater(gradle))
-        assertTrue(gradle.contains("c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4"))
-        assertTrue(gradle.contains("274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"))
-        assertTrue(gradle.contains("dev.n2k02:updater:0.1.0-exp-f5b2db900457"))
-        assertTrue(gradle.contains("\"updater\" to \"0.1.0-exp-f5b2db900457\""))
+        assertTrue(gradle.contains("e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f"))
+        assertTrue(gradle.contains("298842d3409e41eabb88a9b21e39bf59fed641d81588f48f4f8a75f93d39d8ed"))
+        assertTrue(gradle.contains("dev.n2k02:updater:0.1.0-exp-118da9bb39a9"))
+        assertTrue(gradle.contains("dependencySubstitution"))
+        assertTrue(gradle.contains("networkcore-updater"))
+        assertTrue(gradle.contains("\"updater\" to \"0.1.0-exp-118da9bb39a9\""))
     }
 
     @Test fun compactBaselineAcceptsLaterNumericVersionsButNotLegacyOrDynamicVersions() {
@@ -37,7 +39,7 @@ class UpdaterVersionContractTest {
         assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.49\")"))
         assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.54\")"))
         assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.2.0\")"))
-        assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.0-exp-f5b2db900457\")"))
+        assertTrue(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.0-exp-118da9bb39a9\")"))
         assertFalse(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.0-exp-a75ac468a5bf\")"))
         assertFalse(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.0-exp-000000000000\")"))
         assertFalse(usesCompactUpdater("implementation(\"dev.n2k02:updater:0.1.38\")"))

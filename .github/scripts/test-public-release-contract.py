@@ -98,15 +98,19 @@ class PublicReleaseContract(unittest.TestCase):
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'\bimplementation\s*\(\s*"dev\.n2k02:updater:([^"]+)"\s*\)', build)
-        self.assertEqual(versions, ["0.1.0-exp-f5b2db900457"])
-        self.assertIn("c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4", build)
-        self.assertIn("0.1.0-exp-0da0bf8b156e", build)
-        self.assertIn("274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7", build)
+        self.assertEqual(versions, ["0.1.0-exp-118da9bb39a9"])
+        self.assertIn("e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f", build)
+        self.assertIn("0.1.0-exp-1052b244eaee", build)
+        self.assertIn("298842d3409e41eabb88a9b21e39bf59fed641d81588f48f4f8a75f93d39d8ed", build)
         self.assertIn('dependsOn(verifySharedUpdateArtifacts)', build)
         self.assertIn('isTransitive = false', build)
         self.assertIn('debugRuntimeClasspath', build)
         self.assertIn('releaseRuntimeClasspath', build)
         self.assertIn('check(actualSha == expectedSha)', build)
+        self.assertIn('dependencySubstitution', build)
+        self.assertIn('selected.none { it.name == "networkcore" }', build)
+        self.assertIn('edges.isNotEmpty()', build)
+        self.assertIn('networkcore-updater', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))

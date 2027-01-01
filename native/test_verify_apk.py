@@ -28,23 +28,34 @@ def elf(abi, alignment=16384):
 
 
 class NetworkCoreApkTest(unittest.TestCase):
-    def test_all_three_abis_both_libraries_and_alignment(self):
+    def test_all_four_abis_both_libraries_and_alignment(self):
         with tempfile.TemporaryDirectory() as folder:
             apk_path = pathlib.Path(folder) / "valid.apk"
             with zipfile.ZipFile(apk_path, "w") as apk:
                 for abi in module.ABIS:
                     for lib in module.LIBS:
-                        apk.writestr(f"lib/{abi}/{lib}", elf(abi) + (module.UPDATER_EXPORT if lib == "libn2k02_updater_metadata.so" else b""))
+                        apk.writestr(f"lib/{abi}/{lib}", elf(abi) + (module.SLIM_EXPORT if lib == "libn2k02_network_jni.so" else b""))
             module.verify_apk(apk_path)
 
-    def test_reject_updater_without_jni_export(self):
+    def test_reject_core_without_jni_export(self):
         with tempfile.TemporaryDirectory() as folder:
             apk_path = pathlib.Path(folder) / "invalid-updater.apk"
             with zipfile.ZipFile(apk_path, "w") as apk:
                 for abi in module.ABIS:
                     for lib in module.LIBS:
                         apk.writestr(f"lib/{abi}/{lib}", elf(abi))
-            with self.assertRaisesRegex(ValueError, "Rust updater metadata JNI export missing"):
+            with self.assertRaisesRegex(ValueError, "wrong lightweight NetworkCore native exports"):
+                module.verify_apk(apk_path)
+
+    def test_reject_full_engine_even_when_slim_export_present(self):
+        with tempfile.TemporaryDirectory() as folder:
+            apk_path = pathlib.Path(folder) / "full.apk"
+            with zipfile.ZipFile(apk_path, "w") as apk:
+                for abi in module.ABIS:
+                    for lib in module.LIBS:
+                        extra = module.SLIM_EXPORT + module.FULL_EXPORT if lib == "libn2k02_network_jni.so" else b""
+                        apk.writestr(f"lib/{abi}/{lib}", elf(abi) + extra)
+            with self.assertRaisesRegex(ValueError, "wrong lightweight NetworkCore native exports"):
                 module.verify_apk(apk_path)
 
     def test_reject_incomplete(self):
@@ -74,7 +85,7 @@ class NetworkCoreApkTest(unittest.TestCase):
                 with zipfile.ZipFile(apk_path, "w") as apk:
                     for abi in module.ABIS:
                         for lib in module.LIBS:
-                            apk.writestr(f"lib/{abi}/{lib}", elf(abi) + (module.UPDATER_EXPORT if lib == "libn2k02_updater_metadata.so" else b""))
+                            apk.writestr(f"lib/{abi}/{lib}", elf(abi) + (module.SLIM_EXPORT if lib == "libn2k02_network_jni.so" else b""))
                     apk.writestr(path, elf("x86_64"))
                 with self.assertRaises(ValueError):
                     module.verify_apk(apk_path)

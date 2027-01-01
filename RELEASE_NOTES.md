@@ -1,4 +1,5 @@
 ## Experimental
+- Improved: Smaller verified Rust update engine and manual-only updater; PCL retains its independent voice, Bluetooth and call-safety features.
 - Improved: Rust voice echo processing traverses the ring directly and avoids unused level calculations when no aligned reference is available.
 - Improved: Native contact offset parsing stops as soon as its allocated output capacity is exhausted.
 - Improved: Advanced call snapshots decode and validate in the Rust wire engine.

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Verify PCL app, NetworkCore and updater metadata ABI entries and 16KB Android ELF alignment."""
+"""Verify PCL app and lightweight NetworkCore ABI entries and 16KB ELF alignment."""
 import struct
 import sys
 import zipfile
 
 ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86": (1, 3), "x86_64": (2, 62)}
-LIBS = ("libn2k02_app_native.so", "libn2k02_network_jni.so", "libn2k02_updater_metadata.so")
-UPDATER_EXPORT = b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan"
+LIBS = ("libn2k02_app_native.so", "libn2k02_network_jni.so")
+OLD_METADATA = "libn2k02_updater_metadata.so"
+FULL_EXPORT = b"Java_dev_n2k02_networkcore_ArnePassiveNative_sampleNative\0"
+SLIM_EXPORT = b"Java_dev_n2k02_networkcore_RustCore_validate\0"
 
 
 def verify_elf(data, abi):
@@ -43,6 +45,8 @@ def verify_elf(data, abi):
 def verify_apk(path):
     expected = {f"lib/{abi}/{lib}" for abi in ABIS for lib in LIBS}
     with zipfile.ZipFile(path) as apk:
+        if any(n.rsplit("/", 1)[-1] == OLD_METADATA for n in apk.namelist()):
+            raise ValueError("Obsolete updater metadata JNI packaged")
         entries = [n for n in apk.namelist() if n.rsplit("/", 1)[-1] in LIBS]
         if set(entries) != expected or len(entries) != len(expected):
             raise ValueError(f"Wrong PCL native JNI entries: {entries}")
@@ -50,9 +54,9 @@ def verify_apk(path):
             for lib in LIBS:
                 data = apk.read(f"lib/{abi}/{lib}")
                 verify_elf(data, abi)
-                if lib == "libn2k02_updater_metadata.so" and UPDATER_EXPORT not in data:
-                    raise ValueError(f"{abi}: Rust updater metadata JNI export missing")
-    print("PCL JNI: exact four ABIs for app, NetworkCore and Rust updater metadata; all ELFs 16 KB aligned")
+                if lib == "libn2k02_network_jni.so" and (FULL_EXPORT in data or SLIM_EXPORT not in data):
+                    raise ValueError(f"{abi}: wrong lightweight NetworkCore native exports")
+    print("PCL JNI: exact four ABIs for app and lightweight NetworkCore; all ELFs 16 KB aligned")
 
 
 if __name__ == "__main__":
