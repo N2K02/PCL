@@ -114,3 +114,89 @@ fn score_groups(features:&[f64],ends:&[i32],newest:&[i32],out:&mut [f64])->bool{
 #[test]fn known_weights_and_recent_missed(){let f=[0.0,0.0,1.0,0.0,1.0,0.0,0.0,1.0,2.0,0.0];let mut out=[0.;2];assert!(score_groups(&f,&[1,2],&[0,1],&mut out));assert_eq!(out,[0.3,5.2]);}
 #[test]fn malformed(){let f=[0.0,0.0,1.0,0.0,1.0];let mut out=[0.];assert!(!score_groups(&f,&[1],&[1],&mut out));assert!(!score_groups(&[f64::NAN,0.,1.,0.,1.],&[1],&[0],&mut out));}
 }
+
+// App-owned T9/name prefix and number substring search. The JVM retains
+// Unicode/Normalizer semantics, text construction and ownership of both
+// immutable direct buffers. Native only sees digit/underscore metadata.
+const MAX_SEARCH_ROWS:usize=30_000;
+const MAX_SEARCH_TEXT:usize=1_000_000;
+const MAX_QUERY:usize=256;
+const MAX_RESULTS:usize=50;
+
+fn starts_joined(words:&[u16],query:&[u16])->bool{
+ let mut n=0;
+ for &ch in words {
+  if ch==0{continue}
+  if ch!=query[n]{return false}
+  n+=1;if n==query.len(){return true}
+ }
+ false
+}
+
+fn dial_find(text:&[u16],offsets:&[i32],query:&[u16],out:&mut[i32])->Option<usize>{
+ if text.len()>MAX_SEARCH_TEXT || offsets.len()%2!=0 || offsets.is_empty() ||
+    offsets.len()/2>MAX_SEARCH_ROWS || !(2..=MAX_QUERY).contains(&query.len()) ||
+    out.is_empty() || out.len()>MAX_RESULTS{return None}
+ let mut last=0;
+ for &end in offsets{
+  if end<0 || (end as usize)<last || end as usize>text.len(){return None}
+  last=end as usize;
+ }
+ if last!=text.len(){return None}
+ let row=|i:usize| {
+  let start=if i==0{0}else{offsets[2*i-1] as usize};
+  let split=offsets[2*i] as usize;let end=offsets[2*i+1] as usize;
+  (&text[start..split],&text[split..end])
+ };
+ let mut n=0;
+ // Name/T9 results precede number substring matches; deduplicate by exact
+ // canonical digits, including an empty digit sequence, just like distinctBy.
+ for by_name in [true,false]{
+  for i in 0..offsets.len()/2{
+   let (words,digits)=row(i);
+   let matches=if by_name {words.split(|&x|x==0).any(|word|word.starts_with(query))||starts_joined(words,query)}
+               else {digits.windows(query.len()).any(|part|part==query)};
+   if matches && !out[..n].iter().any(|&old|row(old as usize).1==digits){
+    out[n]=i as i32;n+=1;
+    if n==out.len(){return Some(n)}
+   }
+  }
+ }
+ Some(n)
+}
+
+// SAFETY: JNI obtains typed direct buffer capacities and addresses, releases
+// query before return; Kotlin holds both immutable buffers for this call only.
+#[unsafe(no_mangle)]pub unsafe extern "C" fn dial_search(text:*const u16,n:usize,offsets:*const i32,o:usize,
+ query:*const u16,q:usize,out:*mut i32,r:usize)->i32{
+ if text.is_null()||offsets.is_null()||query.is_null()||out.is_null()||
+  n>MAX_SEARCH_TEXT||o>MAX_SEARCH_ROWS*2||q>MAX_QUERY||r>MAX_RESULTS||
+  (text as usize)%2!=0||(offsets as usize)%4!=0||(query as usize)%2!=0||(out as usize)%4!=0{return -1}
+ dial_find(unsafe{core::slice::from_raw_parts(text,n)},unsafe{core::slice::from_raw_parts(offsets,o)},
+  unsafe{core::slice::from_raw_parts(query,q)},unsafe{core::slice::from_raw_parts_mut(out,r)}).map_or(-1,|v|v as i32)
+}
+
+#[cfg(test)]mod dial_tests{
+ use super::*;
+ fn fixture(rows:&[(&str,&str)]) -> (Vec<u16>,Vec<i32>){
+  let mut text=Vec::new();let mut ends=Vec::new();
+  for (name,digits) in rows{ text.extend(name.encode_utf16());ends.push(text.len() as i32);
+   text.extend(digits.encode_utf16());ends.push(text.len() as i32); }
+  (text,ends)
+ }
+ #[test]fn names_before_digits_and_deduplicate(){
+  let (text,ends)=fixture(&[("111","5620"),("56\x002","123"),("562","123"),("562","456"),("x\x00562","")]);
+  let q:Vec<_>="562".encode_utf16().collect();let mut out=[-1;5];
+  assert_eq!(dial_find(&text,&ends,&q,&mut out),Some(4));
+  assert_eq!(&out[..4],&[1,3,4,0]);
+  assert_eq!(dial_find(&text,&ends,&q,&mut out[..2]),Some(2));
+  assert_eq!(&out[..2],&[1,3]);
+ }
+ #[test]fn malformed_offsets_and_limits(){
+  let (text,mut ends)=fixture(&[("56","12")]);let q:Vec<_>="56".encode_utf16().collect();let mut out=[99;2];
+  ends[0]=i32::MAX;assert_eq!(dial_find(&text,&ends,&q,&mut out),None);assert_eq!(out,[99;2]);
+  assert_eq!(dial_find(&text,&[2,4],&q,&mut []),None);
+  assert_eq!(dial_find(&text,&[2,-1],&q,&mut out),None);
+  assert_eq!(dial_find(&text,&[2,3],&q,&mut out),None);
+ }
+}

@@ -116,3 +116,15 @@ contact permission, or persistent storage changes. Native scanning is capped at
 100,000 rows and the existing 8-million-character limit, with no retained JNI
 references or contact logging. Synthetic host parity and signed-emulator JNI
 checks exercise the path; real Gateway/Remote hardware remains a device test.
+
+### Native dialpad search
+The existing dialpad lookup now delegates T9 prefix/word and numeric substring
+matching, ordered name-first selection and canonical-digit deduplication to the
+app-owned Rust core. Kotlin preserves the original Unicode normalization and
+digit extraction; a bounded read-only direct-buffer index contains canonical
+digits only, is constructed with contact loading off the UI thread, belongs
+to that list snapshot, and is never persisted or logged. A newer contact refresh
+cannot be replaced by an older index build. Small, oversized, unavailable or
+invalid native inputs use the managed path with identical ordering. Signed
+release instrumentation invokes the same production search class on synthetic
+contacts, plus malformed-buffer and seeded parity tests.

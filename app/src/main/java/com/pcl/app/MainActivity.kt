@@ -70,7 +70,9 @@ class MainActivity : ComponentActivity() {
     private var roleSelected by mutableStateOf(false)
     private var devices by mutableStateOf<List<Pair<String, String>>>(emptyList())
     private var selectedDevice by mutableStateOf<String?>(null)
-    private var contacts by mutableStateOf<List<Contact>>(emptyList())
+    private data class ContactSnapshot(val contacts: List<Contact>, val nameBook: NameBook)
+    private var contactSnapshot by mutableStateOf(ContactSnapshot(emptyList(), NameBook(emptyList())))
+    private val contactLoads = ContactLoadGeneration()
     private var loadedContactsVersion = -1
     /** A tab asked for by a notification (the missed-call one opens Calls). */
     private var requestedTab by mutableStateOf<MainTab?>(null)
@@ -240,9 +242,14 @@ class MainActivity : ComponentActivity() {
 
     private fun loadContacts() {
         loadedContactsVersion = Hub.contactsVersion
+        val generation = contactLoads.start()
         Thread {
             val list = ContactStore.all(applicationContext)
-            runOnUiThread { contacts = list }
+            // Normalize and build the bounded native index off the UI thread.
+            val snapshot = ContactSnapshot(list, NameBook(list))
+            runOnUiThread {
+                if (contactLoads.accepts(generation) && !isDestroyed) contactSnapshot = snapshot
+            }
         }.start()
     }
 
@@ -347,7 +354,8 @@ class MainActivity : ComponentActivity() {
                         simStatus = service?.callControlError,
                         simOnGateway = service?.simCallOnGateway == true,
                         controlsRestricted = service?.callControlsRestricted == true,
-                        contacts = contacts,
+                        contacts = contactSnapshot.contacts,
+                        nameBook = contactSnapshot.nameBook,
                         gatewayVolume = service?.gatewayVolume ?: 0,
                         gatewayMaxVolume = service?.gatewayMaxVolume ?: 1,
                         gatewayAudioRoute = service?.gatewayAudioRoute ?: "UNKNOWN",

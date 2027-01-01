@@ -32,6 +32,22 @@ public final class NativeProbe extends Instrumentation {
             check(bridge.getClassLoader()==loader,"target classloader");
             check(bridge.getField("AVAILABLE").getBoolean(null),"actual native library unavailable");
             verify(bridge);
+            // Call the actual production DialSearch class from the signed target.
+            Class<?> contactClass=Class.forName(TARGET+".Contact",true,loader);
+            Class<?> searchClass=Class.forName(TARGET+".DialSearch",true,loader);
+            java.util.ArrayList<Object> contacts=new java.util.ArrayList<>();
+            var contact=contactClass.getConstructor(String.class,String.class);
+            contacts.add(contact.newInstance("Other","00562"));
+            contacts.add(contact.newInstance("Jö An","123"));
+            contacts.add(contact.newInstance("Joan","123"));
+            contacts.add(contact.newInstance("Joan","456"));
+            for(int i=0;i<100;i++)contacts.add(contact.newInstance("Synthetic","8000"+i));
+            Object search=searchClass.getConstructor(java.util.List.class,boolean.class).newInstance(contacts,true);
+            java.util.List<?> result=(java.util.List<?>)searchClass.getMethod("find",String.class,int.class).invoke(search,"562",2);
+            check((Boolean)searchClass.getMethod("getLastUsedNative").invoke(search),"actual dial search did not call Rust");
+            check(result.size()==2 && contactClass.getMethod("getNumber").invoke(result.get(0)).equals("123")
+                && contactClass.getMethod("getNumber").invoke(result.get(1)).equals("456"),"dial T9 priority/Unicode/dedup");
+            Log.i("N2K02-NativeSmoke","Verified production Rust dial search");
             // The new updater depends on regular NetworkCore. Exercise the actual
             // target classloader's native planner rather than a Kotlin fallback.
             Class<?> core=Class.forName("dev.n2k02.networkcore.RustCore",true,loader);

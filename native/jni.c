@@ -40,3 +40,24 @@ JNIEXPORT jboolean JNICALL Java_com_pcl_app_NativeApp_predictScores(JNIEnv *env,
  (*env)->SetDoubleArrayRegion(env,out,0,g,scores);
  return (*env)->ExceptionCheck(env)?JNI_FALSE:JNI_TRUE;
 }
+
+
+extern int32_t dial_search(const uint16_t*,size_t,const int32_t*,size_t,const uint16_t*,size_t,int32_t*,size_t);
+JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_searchDial(JNIEnv *env,jclass cls,jobject text,jobject ends,jstring query,jint limit,jintArray out){
+ (void)cls;
+ if(!text||!ends||!query||!out||limit<1||limit>50)return -1;
+ jlong bytes=(*env)->GetDirectBufferCapacity(env,text),offsetbytes=(*env)->GetDirectBufferCapacity(env,ends);
+ jsize n=(*env)->GetStringLength(env,query);
+ if(bytes<2||bytes>2000000||bytes%2||offsetbytes<8||offsetbytes>240000||offsetbytes%8||
+    n<2||n>256||(*env)->GetArrayLength(env,out)!=limit)return -1;
+ const uint16_t *data=(*env)->GetDirectBufferAddress(env,text);
+ const int32_t *offsets=(*env)->GetDirectBufferAddress(env,ends);
+ if(!data||!offsets||(*env)->ExceptionCheck(env))return -1;
+ const jchar *q=(*env)->GetStringChars(env,query,NULL);if(!q)return -1;
+ jint result[50];
+ jint count=dial_search(data,(size_t)bytes/2,offsets,(size_t)offsetbytes/4,q,(size_t)n,result,(size_t)limit);
+ (*env)->ReleaseStringChars(env,query,q);
+ if(count<0||count>limit)return -1;
+ if(count>0)(*env)->SetIntArrayRegion(env,out,0,count,result);
+ return (*env)->ExceptionCheck(env)?-1:count;
+}

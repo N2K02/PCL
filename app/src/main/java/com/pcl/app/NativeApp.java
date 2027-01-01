@@ -8,5 +8,6 @@ public final class NativeApp {
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
     public static native int countContacts(String value);
     public static native int[] contactRows(String value);
+    public static native int searchDial(java.nio.ByteBuffer text, java.nio.ByteBuffer ends, String query, int limit, int[] out);
     public static native boolean predictScores(double[] features, int[] ends, int[] newest, double[] out);
 }

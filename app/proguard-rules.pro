@@ -3,3 +3,14 @@
 
 # Preserve checked JNI names for the optional Rust implementation.
 -keep class com.pcl.app.NativeApp { *; }
+
+# Signed test-only instrumentation invokes the same production dial search entry point.
+-keep,allowoptimization class com.pcl.app.DialSearch {
+    public <init>(java.util.List,boolean);
+    public java.util.List find(java.lang.String,int);
+    public boolean getLastUsedNative();
+}
+-keep,allowoptimization class com.pcl.app.Contact {
+    public <init>(java.lang.String,java.lang.String);
+    public java.lang.String getNumber();
+}

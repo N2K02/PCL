@@ -93,7 +93,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.text.DateFormat
-import java.text.Normalizer
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -101,7 +100,7 @@ import kotlin.math.roundToInt
 import dev.n2k02.theme.N2K02TouchFeedback
 
 /** What the Calls tab shows. Read from [LinkService] by MainActivity on every refresh. */
-class CallsUi(
+internal class CallsUi(
     val connected: Boolean,
     val callState: String,
     val callDisplay: String,
@@ -110,6 +109,7 @@ class CallsUi(
     val simOnGateway: Boolean,
     val controlsRestricted: Boolean = false,
     val contacts: List<Contact>,
+    val nameBook: NameBook,
     val gatewayVolume: Int,
     val gatewayMaxVolume: Int,
     val gatewayAudioRoute: String,
@@ -146,11 +146,11 @@ private val CallGreen = Color(0xFF1E8E3E)
  * recent calls through the Gateway, contacts with favourites, and the live call on top.
  */
 @Composable
-fun CallsScreen(ui: CallsUi, actions: CallsActions, modifier: Modifier = Modifier) {
+internal fun CallsScreen(ui: CallsUi, actions: CallsActions, modifier: Modifier = Modifier) {
     var section by rememberSaveable { mutableStateOf(CallsSection.KEYPAD) }
     var number by rememberSaveable { mutableStateOf("") }
     val unseenMissed by CallHistory.unseenMissed.collectAsState()
-    val names = remember(ui.contacts) { NameBook(ui.contacts) }
+    val names = ui.nameBook
 
     // Opening Recents counts as having seen the missed calls.
     LaunchedEffect(section, unseenMissed) {
@@ -911,37 +911,18 @@ private fun EmptyState(icon: ImageVector, title: String, text: String) {
 // ---------------------------------------------------------------- helpers
 
 /** Contacts looked up by number (any format) and by keypad letters. */
-private class NameBook(contacts: List<Contact>) {
+internal class NameBook(contacts: List<Contact>) {
     private val byNumber = HashMap<String, Contact>()
-    private val entries: List<Pair<Contact, List<String>>>
+    private val search = DialSearch(contacts)
 
     init {
         contacts.forEach { c -> Favourites.key(c.number).takeIf { it.length >= 6 }?.let { byNumber.putIfAbsent(it, c) } }
-        entries = contacts.map { c -> c to c.name.split(' ', '-', '.').filter { it.isNotBlank() }.map(::t9) }
     }
 
     fun exact(number: String): Contact? = Favourites.key(number).takeIf { it.length >= 6 }?.let { byNumber[it] }
 
     /** Typing 5-6-2 finds "Joan" (J=5, O=6, A=2); digits also match inside numbers. */
-    fun smartSearch(typed: String, limit: Int): List<Contact> {
-        val q = typed.filter { it.isDigit() }
-        if (q.length < 2) return emptyList()
-        val byName = entries.filter { (_, words) -> words.any { it.startsWith(q) } || words.joinToString("").startsWith(q) }.map { it.first }
-        val byDigits = entries.map { it.first }.filter { ContactStore.digits(it.number).contains(q) }
-        return (byName + byDigits).distinctBy { ContactStore.digits(it.number) }.take(limit)
-    }
-
-    private fun t9(word: String): String {
-        val plain = Normalizer.normalize(word.lowercase(Locale.ROOT), Normalizer.Form.NFD).filter { it.code < 0x300 || it.code > 0x36f }
-        return plain.map { ch ->
-            when (ch) {
-                in 'a'..'c' -> '2'; in 'd'..'f' -> '3'; in 'g'..'i' -> '4'; in 'j'..'l' -> '5'
-                in 'm'..'o' -> '6'; in 'p'..'s' -> '7'; in 't'..'v' -> '8'; in 'w'..'z' -> '9'
-                in '0'..'9' -> ch
-                else -> '_'
-            }
-        }.joinToString("")
-    }
+    fun smartSearch(typed: String, limit: Int): List<Contact> = search.find(typed, limit)
 }
 
 private fun toneFor(key: String): Int? = when (key) {
