@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Release emulator evidence. No physical phone, no force-stop in Quit verification."""
 import argparse
+from system_palette import inspect_palettes, control_pixels
 from neutral_palette import neutral_frame, self_test as neutral_self_test
 import json
 import pathlib
@@ -159,6 +160,17 @@ def appearance(pkg, out, name, labels):
         time.sleep(3)
 
 
+def appearance_palettes(pkg, out, labels):
+    def capture_system_palette(name, expected):
+        evidence = control_pixels(adb("exec-out", "screencap", binary=True), expected)
+        capture(pkg, out, name, labels)
+        if name.endswith("-dark"):
+            evidence["neutral"] = neutral_frame(adb("exec-out", "screencap", binary=True))
+        write(out, name+"-system-colors", evidence)
+        return evidence
+    inspect_palettes(lambda command: adb("shell",command), capture_system_palette)
+
+
 def self_test():
     neutral_self_test()
     assert fits((0, 0, 10, 10), 10, 10)
@@ -176,7 +188,7 @@ def self_test():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["start", "screen", "tap", "quiet", "appearance", "self-test"])
+    parser.add_argument("action", choices=["start", "screen", "tap", "quiet", "appearance", "palettes", "self-test"])
     parser.add_argument("pkg", nargs="?")
     parser.add_argument("out", nargs="?")
     parser.add_argument("name", nargs="?")
@@ -190,6 +202,8 @@ if __name__ == "__main__":
         start(args.pkg, args.out, args.name)
     elif args.action == "appearance":
         appearance(args.pkg, args.out, args.name, args.labels)
+    elif args.action == "palettes":
+        appearance_palettes(args.pkg, args.out, args.labels)
     elif args.action == "screen":
         capture(args.pkg, args.out, args.name, args.labels)
     else:

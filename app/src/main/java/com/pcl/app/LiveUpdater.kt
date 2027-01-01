@@ -14,7 +14,9 @@ internal object LiveUpdater {
     private lateinit var app: Context
     private var instance: UpdaterController? = null
     val experimentalEnabled = MutableStateFlow(false)
-    val installGuard = UpdateInstallGuard { true }
+    // Manual installation only; a live Bluetooth link may carry a new call.
+    // External telecom arrivals cannot participate in an app-owned auto-install lease.
+    val installGuard = UpdateInstallGuard { Hub.service == null }
 
     fun init(context: Context) {
         app = context.applicationContext

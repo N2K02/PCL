@@ -2,9 +2,11 @@
 <resources>
     <style name="Theme.PCL" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/n2k02_window_background</item>
+        <item name="android:colorAccent">@color/n2k02_control_accent</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#F5F3FF</item>
-        <item name="android:statusBarColor">#F5F3FF</item>
+        <item name="android:navigationBarColor">@color/n2k02_surface_container</item>
+        <item name="android:statusBarColor">@color/n2k02_surface</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>

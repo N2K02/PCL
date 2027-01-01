@@ -71,8 +71,8 @@ android {
 }
 
 // Exact independently verified shared dashboard theme artifact.
-val themeVersion = "0.1.0-exp-8e62557f2b5e"
-val themeAarSha256 = "75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f"
+val themeVersion = "0.1.0-exp-bbf520932885"
+val themeAarSha256 = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
 configurations.configureEach {
     resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
 }
@@ -91,7 +91,11 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-        implementation("dev.n2k02:updater:0.1.0-exp-80a6fbed752f") { version { strictly("0.1.0-exp-80a6fbed752f") } }
+        implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") {
+            version { strictly("0.1.0-exp-f5b2db900457") }
+            // No automatic install while external telecom events are not reservable.
+            exclude(group = "dev.rikka.shizuku", module = "provider")
+        }
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -103,7 +107,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-80a6fbed752f")
+        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-f5b2db900457")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -142,7 +146,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // Only the independently verified exact experimental artifact is exempt from the stable minimum.
-            if (version == "0.1.0-exp-80a6fbed752f") return@forEach
+            if (version == "0.1.0-exp-f5b2db900457") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -163,8 +167,8 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 
 // Immutable artifacts verified by the shared updater/core publication and independent readback.
 // Check original AAR bytes, not an AGP-transformed classes JAR, and enforce the resolved runtime graph.
-val verifiedUpdaterVersion = "0.1.0-exp-80a6fbed752f"
-val verifiedUpdaterSha256 = "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc"
+val verifiedUpdaterVersion = "0.1.0-exp-f5b2db900457"
+val verifiedUpdaterSha256 = "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4"
 val verifiedNetworkCoreVersion = "0.1.0-exp-0da0bf8b156e"
 val verifiedNetworkCoreSha256 = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 val verifySharedUpdateArtifacts = tasks.register("verifySharedUpdateArtifacts") {

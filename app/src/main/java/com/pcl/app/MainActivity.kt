@@ -638,18 +638,21 @@ class MainActivity : ComponentActivity() {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             if (callState == LinkService.CALL_RINGING) {
                                 Button(onClick = { service?.answer() }, enabled = service?.callControlsRestricted != true,
-                                    modifier = Modifier.weight(1f)) {
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = CallGreen, contentColor = androidx.compose.ui.graphics.Color.White)) {
                                     Icon(Icons.Default.Call, null); Spacer(Modifier.width(6.dp)); Text("Answer")
                                 }
                                 OutlinedButton(onClick = { service?.reject() }, enabled = service?.callControlsRestricted != true,
-                                    modifier = Modifier.weight(1f)) {
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                                     Icon(Icons.Default.Close, null); Spacer(Modifier.width(6.dp)); Text("Reject")
                                 }
                             }
                             if (callState == LinkService.CALL_OFFHOOK) {
                                 Button(onClick = { service?.hangUp() }, enabled = service?.callControlsRestricted != true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError)) {
                                     Icon(Icons.Default.CallEnd, null); Spacer(Modifier.width(8.dp)); Text("Hang up")
                                 }
                             }

@@ -21,6 +21,9 @@ chmod +x gradlew
 ./gradlew --no-daemon assembleRelease
 adb root >/dev/null; sleep 3; adb wait-for-device
 adb install -r app/build/outputs/apk/release/app-release.apk
+if adb shell dumpsys package "$PKG" | grep -q "rikka.shizuku.ShizukuProvider"; then
+  fail "Manual-only telecom app must not register the Shizuku provider"
+fi
 adb logcat -c; adb logcat -b crash -c
 reliability start "$PKG" "$OUT" cold-start
 sleep 1; alive "First start without permissions"
@@ -39,6 +42,7 @@ for role in gateway remote; do
   reliability screen "$PKG" "$OUT" "home-$role" Connection "Ready to connect" Start Stop
   if [ "$role" = gateway ]; then
     reliability appearance "$PKG" "$OUT" home-dark-large Connection "Ready to connect" Start Stop
+    reliability palettes "$PKG" "$OUT" home-palettes Connection "Ready to connect" Start Stop
   fi
   adb shell am start-foreground-service -n "$PKG/.LinkService" -a com.pcl.app.START \
     --es role "$role" --es device 02:00:00:11:22:33
@@ -66,7 +70,17 @@ for role in gateway remote; do
     reliability appearance "$PKG" "$OUT" permissions-dark-large Permissions "Phone role" Gateway
   fi
   reliability tap "$PKG" Settings
-  if [ "$role" = gateway ]; then reliability appearance "$PKG" "$OUT" settings-dark-large Settings "Manage your connection" Permissions; fi
+  if [ "$role" = gateway ]; then
+    reliability appearance "$PKG" "$OUT" settings-dark-large Settings "Manage your connection" Permissions
+    reliability tap "$PKG" "About & updates"
+    reliability screen "$PKG" "$OUT" updates-manual "About & updates"
+    adb shell uiautomator dump /sdcard/pcl-updates.xml >/dev/null
+    if adb shell cat /sdcard/pcl-updates.xml | grep -q "Automatic installation (Shizuku)"; then
+      fail "Unreservable telecom app exposed automatic installation"
+    fi
+    adb shell input keyevent KEYCODE_BACK
+    sleep 2
+  fi
   reliability tap "$PKG" Quit
   reliability quiet "$PKG" "$OUT" "quit-$role"
   if adb logcat -d -b crash | grep "$PKG" >/dev/null; then fail "Quit crashed as $role"; fi
