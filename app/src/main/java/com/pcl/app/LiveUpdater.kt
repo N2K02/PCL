@@ -16,7 +16,10 @@ internal object LiveUpdater {
     val experimentalEnabled = MutableStateFlow(false)
     // Manual installation only; a live Bluetooth link may carry a new call.
     // External telecom arrivals cannot participate in an app-owned auto-install lease.
-    val installGuard = UpdateInstallGuard { Hub.service == null }
+    val installGuard = UpdateInstallGuard {
+        ::app.isInitialized && CallSafetyPolicy.mayInstall(Hub.service != null,
+            GatewayInCallService.local.value.isNotEmpty(), CallSafetyPolicy.telecomBusy(app))
+    }
 
     fun init(context: Context) {
         app = context.applicationContext

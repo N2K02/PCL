@@ -14,10 +14,13 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.telecom.PhoneAccount
+import android.telecom.PhoneAccountHandle
+import android.telecom.PhoneAccountSuggestion
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import android.telephony.TelephonyManager
 import java.util.IdentityHashMap
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -34,7 +37,8 @@ internal class GatewayInCallService : InCallService() {
     private var lastRing=false
     private var previous=emptyList<AdvancedCall>()
     private var pendingRemote:Pending?=null
-    private data class Pending(val owner:Any,val id:Long,val action:Int,val before:List<AdvancedCall>,val reply:(String)->Unit)
+    private data class Pending(val owner:Any,val id:Long,val action:Int,val before:List<AdvancedCall>,
+        val graphBefore:Map<Long,Int>,val conferencesBefore:Set<Set<Long>>,val reply:(String)->Unit)
     private val expire=Runnable{finishPending("Not confirmed by Telecom")}
     companion object {
         private val ids=AtomicLong(0)
@@ -42,6 +46,7 @@ internal class GatewayInCallService : InCallService() {
         private const val CHANNEL_RING="pcl_local_incoming_v1"
         private const val CHANNEL_CALL="pcl_local_ongoing_v1"
         private const val NOTIFICATION=810
+        internal val notificationEpoch=UUID.randomUUID().toString()
         @Volatile var instance:GatewayInCallService?=null
             private set
         val local=MutableStateFlow<List<LocalCall>>(emptyList())
@@ -55,7 +60,43 @@ internal class GatewayInCallService : InCallService() {
             context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage==context.packageName
         }.getOrDefault(false)
     }
-    data class LocalCall(val id:Long,val name:String,val state:Int,val mask:Int,val label:String)
+    data class AccountChoice(val handle:PhoneAccountHandle,val label:String)
+    data class LocalCall(val id:Long,val name:String,val state:Int,val mask:Int,val label:String,
+        val choosingAccount:Boolean=false,val accounts:List<AccountChoice> = emptyList())
+
+    @SuppressLint("MissingPermission")
+    private fun accountChoices(c:Call):List<AccountChoice> {
+        if(c.state!=Call.STATE_SELECT_PHONE_ACCOUNT)return emptyList()
+        return runCatching {
+            val extras=c.details.extras
+            val suggested=if(Build.VERSION.SDK_INT>=29)
+                extras?.getParcelableArrayList<PhoneAccountSuggestion>(Call.EXTRA_SUGGESTED_PHONE_ACCOUNTS)
+                    .orEmpty().map{it.phoneAccountHandle}
+                else emptyList()
+            val handles=(suggested.ifEmpty{
+                extras?.getParcelableArrayList<PhoneAccountHandle>(Call.AVAILABLE_PHONE_ACCOUNTS).orEmpty()
+            }).distinct().take(16)
+            val telecom=getSystemService(TelecomManager::class.java)?:return emptyList()
+            handles.mapIndexedNotNull{index,handle->
+                val account=telecom.getPhoneAccount(handle)?:return@mapIndexedNotNull null
+                if(!account.isEnabled)return@mapIndexedNotNull null
+                AccountChoice(handle,account.label?.toString()?.take(80)?.takeIf{it.isNotBlank()}
+                    ?: "Phone account ${index+1}")
+            }
+        }.getOrDefault(emptyList())
+    }
+    fun selectLocalAccount(id:Long,handle:PhoneAccountHandle):Boolean {
+        if(!isDefault(this))return false
+        val c=entries.entries.firstOrNull{it.value.id==id}?.key?:return false
+        if(c.state!=Call.STATE_SELECT_PHONE_ACCOUNT||accountChoices(c).none{it.handle==handle})return false
+        return runCatching{c.phoneAccountSelected(handle,false);true}.getOrDefault(false)
+    }
+    private fun graphStates():Map<Long,Int> = entries.entries.associate{it.value.id to state(it.key)}
+    private fun conferenceMembers():Set<Set<Long>> = entries.keys.mapNotNull{c->
+        if(c.children.size<2)return@mapNotNull null
+        val ids=c.children.mapNotNull{entries[it]?.id}.toSet()
+        ids.takeIf{it.size==c.children.size}
+    }.toSet()
 
     override fun onCreate(){
         super.onCreate()
@@ -74,6 +115,7 @@ internal class GatewayInCallService : InCallService() {
     @SuppressLint("MissingPermission")
     private fun simEligible(c:Call):Boolean=runCatching{
         val d=c.details
+        if(c.state==Call.STATE_SELECT_PHONE_ACCOUNT)return false
         if(d.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)||d.hasProperty(Call.Details.PROPERTY_IS_EXTERNAL_CALL)||
             d.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE)||
             (Build.VERSION.SDK_INT>=29&&d.hasProperty(Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL)))return false
@@ -144,8 +186,9 @@ internal class GatewayInCallService : InCallService() {
         local.value=ordered.map{(c,e)->
             val d=c.details
             val name=d.callerDisplayName?.takeIf{it.isNotBlank()}?:d.handle?.schemeSpecificPart?:"Unknown caller"
-            val label=if(c.children.isNotEmpty())"Conference" else AdvancedCall(e.id,state(c),0).label
-            LocalCall(e.id,name,state(c),localMask(c),label)
+            val selecting=c.state==Call.STATE_SELECT_PHONE_ACCOUNT
+            val label=if(selecting)"Choose SIM / phone account" else if(c.children.isNotEmpty())"Conference" else AdvancedCall(e.id,state(c),0).label
+            LocalCall(e.id,name,state(c),localMask(c),label,selecting,accountChoices(c))
         }
         // If any top-level call is non-SIM, unknown, emergency, or there are
         // too many calls, do not offer remote operations for an ambiguous graph.
@@ -165,24 +208,26 @@ internal class GatewayInCallService : InCallService() {
             previous=remote
             snapshot=AdvancedSnapshot(revisions.incrementAndGet(),remote)
             Hub.service?.publishAdvancedCalls()
-            val p=pendingRemote
-            if(p!=null){
+        }
+        // Child state changes may confirm a swap even when top-level wire rows stay unchanged.
+        val p=pendingRemote
+        if(p!=null){
                 val before=p.before.firstOrNull{it.id==p.id}
                 val after=remote.firstOrNull{it.id==p.id}
                 val confirmed=when(p.action){
                     AdvancedCallPolicy.HOLD->after?.state==2
-                    AdvancedCallPolicy.RESUME,AdvancedCallPolicy.SWAP->after?.state==1&&before?.state==2
+                    AdvancedCallPolicy.RESUME->after?.state==1&&before?.state==2
+                    AdvancedCallPolicy.SWAP->CallSafetyPolicy.swapConfirmed(p.id,p.graphBefore,graphStates(),
+                        p.conferencesBefore)
                     AdvancedCallPolicy.ANSWER->after?.state==1
                     AdvancedCallPolicy.END->after==null&&entries.values.none{it.id==p.id}
                     // Conference creation is confirmed by the changed Telecom call graph,
                     // not by the void invocation returning.
-                    AdvancedCallPolicy.CONFERENCE->ordered.any { (call,entry) ->
-                        call.children.size >= 2 && (entry.id==p.id || call.children.any { child -> entries[child]?.id==p.id })
-                    }
+                    AdvancedCallPolicy.CONFERENCE->CallSafetyPolicy.conferenceConfirmed(
+                        p.id,p.conferencesBefore,conferenceMembers())
                     else->false
                 }
                 if(confirmed)finishPending("Confirmed by Telecom")
-            }
         }
         notifyLocal()
         Hub.notifyUi()
@@ -200,7 +245,22 @@ internal class GatewayInCallService : InCallService() {
             .setContentTitle(if(ringing)"Incoming phone call" else "Ongoing phone call")
             .setContentText("Open PCL phone controls").setContentIntent(intent)
             .setOngoing(true).setOnlyAlertOnce(!ringing||lastRing)
-        if(ringing)n.setFullScreenIntent(intent,true)
+        if(ringing){
+            n.setFullScreenIntent(intent,true)
+            val call=all.firstOrNull{it.state==3}
+            if(call!=null){
+                fun action(which:Int):PendingIntent{
+                    val command=Intent(this,GatewayCallActionReceiver::class.java)
+                        .setAction("com.pcl.app.LOCAL_CALL_ACTION")
+                        .setData(android.net.Uri.parse("pcl-call://action/$notificationEpoch/${call.id}/$which"))
+                        .putExtra("epoch",notificationEpoch).putExtra("id",call.id).putExtra("action",which)
+                    return PendingIntent.getBroadcast(this,which,command,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                }
+                n.addAction(Notification.Action.Builder(null,"Answer",action(AdvancedCallPolicy.ANSWER)).build())
+                n.addAction(Notification.Action.Builder(null,"Decline",action(AdvancedCallPolicy.END)).build())
+            }
+        }
         if(ringing!=lastRing)nm.cancel(NOTIFICATION)
         lastRing=ringing
         runCatching{nm.notify(NOTIFICATION,n.build())}
@@ -226,9 +286,14 @@ internal class GatewayInCallService : InCallService() {
             reply(if(execute(call,action,digit,owner))"Tone requested" else "Tone unavailable")
             return
         }
-        pendingRemote=Pending(owner,id,action,snapshot.calls,reply)
+        pendingRemote=Pending(owner,id,action,snapshot.calls,graphStates(),conferenceMembers(),reply)
         if(!execute(call,action,digit,owner))finishPending("Telecom rejected request")
         else if(pendingRemote!=null)main.postDelayed(expire,5000)
+    }
+    fun executeIncomingNotification(id:Long,action:Int):Boolean {
+        val call=entries.entries.firstOrNull{it.value.id==id}?.key?:return false
+        if(call.state!=Call.STATE_RINGING||action !in setOf(AdvancedCallPolicy.ANSWER,AdvancedCallPolicy.END))return false
+        return executeLocal(id,action)
     }
     fun executeLocal(id:Long,action:Int,digit:String=""):Boolean{
         if(!isDefault(this))return false

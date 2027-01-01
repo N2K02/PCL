@@ -81,9 +81,7 @@ internal class RemoteVoiceEndpoint private constructor(private val context: Cont
 ) : LiveVoiceEndpoint {
     private val closed = AtomicBoolean(false)
     private var modeRequested = false
-    private fun localCall() = runCatching {
-        context.getSystemService(TelecomManager::class.java)?.isInCall == true
-    }.getOrDefault(false)
+    private fun localCall() = CallSafetyPolicy.telecomBusy(context)
     override fun activate(): Boolean {
         if (closed.get() || localCall() || audio.mode != AudioManager.MODE_NORMAL) return false
         modeRequested = true
@@ -127,6 +125,7 @@ internal class RemoteVoiceEndpoint private constructor(private val context: Cont
     companion object {
         fun prepare(context: Context):RemoteVoiceEndpoint {
             check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
+            check(!CallSafetyPolicy.telecomBusy(context))
             val audio=context.getSystemService(AudioManager::class.java)
             check(audio.mode==AudioManager.MODE_NORMAL)
             val rmin=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)

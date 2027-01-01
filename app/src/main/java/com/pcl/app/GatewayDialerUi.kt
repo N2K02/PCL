@@ -100,6 +100,16 @@ class GatewayInCallActivity:ComponentActivity(){
                         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             Text(c.name,style=MaterialTheme.typography.titleMedium)
                             Text(c.label)
+                            if(c.choosingAccount){
+                                if(c.accounts.isEmpty())Text("No phone account is available. Cancel the call and try again.")
+                                c.accounts.forEach{account->
+                                    OutlinedButton(onClick={
+                                        if(GatewayInCallService.instance?.selectLocalAccount(c.id,account.handle)!=true)
+                                            error="Phone account is no longer available"
+                                        else error=""
+                                    },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(account.label)}
+                                }
+                            }
                             AdvancedActions(c.mask){action,digit->
                                 if(GatewayInCallService.instance?.executeLocal(c.id,action,digit)!=true)
                                     error="Action unavailable for the current call"

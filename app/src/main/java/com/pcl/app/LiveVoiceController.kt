@@ -18,6 +18,9 @@ internal object LiveVoiceVisibility {
 }
 
 internal object LiveVoicePolicy {
+    // Keep production call redirection off until the real two-phone acceptance
+    // test has been completed. The Rust codec and synthetic diagnostics remain.
+    const val LIVE_CALL_AUDIO_VERIFIED = false
     fun singleActive(snapshot: AdvancedSnapshot): Long? =
         snapshot.calls.singleOrNull()?.takeIf { it.state == 1 && it.mask != 0 }?.id
     fun matches(snapshot: AdvancedSnapshot, id: Long): Boolean = id > 0 && singleActive(snapshot) == id
@@ -86,6 +89,7 @@ internal class LiveVoiceController(
         (!s.gateway || GatewayInCallService.voiceCallId==s.id)
     private fun message(text:String){status.value=text;Hub.notifyUi()}
     fun canStart():Boolean {
+        if(!LiveVoicePolicy.LIVE_CALL_AUDIO_VERIFIED)return false
         val snap=snapshot()
         val id=LiveVoicePolicy.singleActive(snap)?:return false
         return NativeApp.AVAILABLE && owner()!=null && snap.revision>0 &&
