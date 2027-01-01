@@ -862,6 +862,32 @@ class LinkService : Service() {
         }
     }
 
+    internal fun advancedSnapshot(): AdvancedSnapshot =
+        writer?.takeIf { hasSecureLink() && it.peerSupportsAdvancedCalls }?.advanced?.snapshot ?: AdvancedSnapshot(0,emptyList())
+
+    internal fun advancedStatus(): String = writer?.advanced?.status.orEmpty()
+    internal fun advancedBusy(): Boolean = writer?.advanced?.busy() == true
+
+    /** Only a matching secure socket can receive call-specific Telecom state. */
+    internal fun publishAdvancedCalls() {
+        val w = writer ?: return
+        if (role != ROLE_GATEWAY || !hasSecureLink() || !w.peerSupportsAdvancedCalls) return
+        val state = GatewayInCallService.snapshot
+        sendFor(w, "ADV_STATE", state.revision.toString(), state.wire())
+    }
+
+    internal fun requestAdvanced(id: Long, action: Int, digit: String) {
+        val w = writer ?: return
+        if (role != ROLE_REMOTE || !hasSecureLink() || !w.peerSupportsAdvancedCalls) return
+        val request = w.advanced.begin(id, action, digit) ?: return
+        sendFor(w, "ADV_REQUEST", request.sequence.toString(), request.revision.toString(),
+            request.id.toString(), request.action.toString(), request.digit)
+        trafficHandler.postDelayed({
+            if (writer === w && w.advanced.finish(request.sequence, "No confirmation from Gateway")) Hub.notifyUi()
+        }, 7_000L)
+        Hub.notifyUi()
+    }
+
     fun hasSecureLink(): Boolean = connected && helloReceived && peerProtocol == Protocol.VERSION && writer?.secure == true
 
     /** Explicit link round trip; it is not a test of cellular audio quality. */
@@ -1167,7 +1193,7 @@ class LinkService : Service() {
             // protects process recreation where no disconnect callback ran.
             if (role == ROLE_REMOTE) CallHistory.onLinkLost()
             send("HELLO", role, Protocol.VERSION.toString(), appVersion,
-                Protocol.CALL_STATE_REFRESH, Protocol.CALL_STATE_REFRESH_ID, Protocol.LINK_PROBE)
+                Protocol.CALL_STATE_REFRESH, Protocol.CALL_STATE_REFRESH_ID, Protocol.LINK_PROBE, Protocol.ADVANCED_CALLS)
             // Wait for a compatible HELLO before sending any call/contact information.
             val input = FrameReader(DataInputStream(BufferedInputStream(rawInput ?: s.inputStream, 16384)))
             val contactSnapshot = ContactReceiveSnapshot()
@@ -1185,6 +1211,7 @@ class LinkService : Service() {
             // Output setup can fail before a writer exists, so use socket ownership then.
             if (ownsFrameSession(socket, s, writer, w, alive(gen))) {
                 writer = null
+                w?.let { old -> trafficHandler.post { GatewayInCallService.instance?.cancelRemote(old) } }
                 if (socket === s) socket = null
                 connected = false
                 clearPendingAudioRequests()
@@ -1310,7 +1337,9 @@ class LinkService : Service() {
             serverSocket?.close()
         } catch (e: Exception) {
         }
+        val oldWriter = writer
         closeSocket()
+        oldWriter?.let { old -> trafficHandler.post { GatewayInCallService.instance?.cancelRemote(old) } }
         worker?.interrupt()
         worker = null
         writer = null
@@ -1429,11 +1458,43 @@ class LinkService : Service() {
                     return
                 }
                 sessionWriter.peerSupportsLinkProbe = p.getOrNull(6) == Protocol.LINK_PROBE
+                sessionWriter.peerSupportsAdvancedCalls = p.getOrNull(7) == Protocol.ADVANCED_CALLS
                 if (role == ROLE_GATEWAY) {
                     sendCallState()
                     sendContactsFingerprint()
+                    publishAdvancedCalls()
                     sendPendingSimEnrichment()
                     gatewayAudioStatus()
+                }
+            }
+            "ADV_STATE" -> {
+                if (!sessionWriter.secure || !sessionWriter.peerSupportsAdvancedCalls || p.size != 3) return
+                val state = AdvancedSnapshot.parse(arg1, p[2]) ?: return
+                if (sessionWriter.advanced.update(state)) Hub.notifyUi()
+            }
+            "ADV_RESULT" -> {
+                if (!sessionWriter.secure || !sessionWriter.peerSupportsAdvancedCalls || p.size != 3) return
+                val seq = arg1.toLongOrNull() ?: return
+                val outcome = p[2].take(80)
+                if (sessionWriter.advanced.finish(seq,outcome)) Hub.notifyUi()
+            }
+            "ADV_REQUEST" -> {
+                if (!sessionWriter.secure || !sessionWriter.peerSupportsAdvancedCalls || p.size != 6) return
+                val seq = arg1.toLongOrNull()?.takeIf { it > 0 } ?: return
+                val revision = p[2].toLongOrNull()?.takeIf { it > 0 } ?: return
+                val id = p[3].toLongOrNull()?.takeIf { it > 0 } ?: return
+                val action = p[4].toIntOrNull()?.takeIf { it in setOf(1,2,4,8,16,32,64) } ?: return
+                val digit = p[5]
+                if (if (action == AdvancedCallPolicy.DTMF) !AdvancedCallPolicy.digit(digit) else digit.isNotEmpty()) return
+                if (!sessionWriter.advanced.accept(seq)) return
+                trafficHandler.post {
+                    if (!running || writer !== sessionWriter || generation != sessionGeneration || !hasSecureLink()) return@post
+                    val bridge = GatewayInCallService.instance
+                    if (bridge == null || !GatewayInCallService.isDefault(this)) {
+                        sendFor(sessionWriter,"ADV_RESULT",seq.toString(),"Gateway dialer authorization required")
+                    } else bridge.executeRemote(sessionWriter,revision,id,action,digit) { outcome ->
+                        sendFor(sessionWriter,"ADV_RESULT",seq.toString(),outcome)
+                    }
                 }
             }
             "LINK_PING" -> {

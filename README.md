@@ -159,3 +159,7 @@ With both phones updated, stop both links, select the paired peer on each Home s
 ### Local audio diagnostics (experimental)
 
 Home provides a two-second microphone level and Rust codec test, and a short synthesized Rust/Opus output test on the existing media route. No microphone samples are stored, played back or transmitted. Tests stop when the activity leaves the foreground or a call/communication session begins. They do not capture cellular-call PCM or imply that two-way SIM audio is supported on the device.
+
+### Advanced SIM call controls (experimental)
+
+On the Gateway, stop the link, select Authorize advanced controls and explicitly approve PCL as Android's default phone app. PCL provides local incoming and ongoing phone screens independently of the Bluetooth service. Enable secure pairing on both phones before starting the link. The Remote Calls page shows actual per-call states and capabilities, including hold, resume, swap, conference and DTMF when supported. Actions are bound to the current call snapshot and real Telecom call objects; state-changing requests wait for confirmation rather than claiming success from a void API. DTMF requests use a bounded tone duration. Emergency or unverified non-SIM calls remain local. Restore the original phone app in Android default apps when desired. Cellular PCM access is separate from the dialer role and is not granted by this authorization.

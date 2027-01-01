@@ -3,6 +3,7 @@
 - Added: Secure pairing controls and authenticated connection status on Home.
 - Improved: Call and contact information is sent only after the peer confirms a compatible protocol.
 - Added: Local microphone and output tests using the Rust DSP and Opus codec; ordinary call control needs no microphone permission.
+- Added: Optional Gateway phone app authorization enables per-call hold, resume, swap, conference and DTMF over secure Bluetooth.
 
 ## Stable
 - Improved: Contact synchronization, bounded command scheduling and connection testing between Gateway and Remote.
@@ -12,4 +13,4 @@
 - Improved: Shared app updater and verified download handling.
 - Improved: Active controls follow Android system Material You colors while dark surfaces stay charcoal.
 - Fixed: Dashboard call actions use clear, consistent semantic colors and comfortable touch targets.
-- Changed: Call authorization and concurrency use Rust; optional authenticated Bluetooth encryption protects the application link.
+- Changed: Rust call authorization, encrypted Bluetooth and optional per-call advanced Telecom controls.

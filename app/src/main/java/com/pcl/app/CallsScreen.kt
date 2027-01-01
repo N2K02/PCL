@@ -124,6 +124,9 @@ internal class CallsUi(
     val gatewayVolumeMode: String,
     val gatewayAvailableAudioRoutes: Set<String> = emptySet(),
     val availableSimSlots: Set<Int> = emptySet(),
+    val advanced: AdvancedSnapshot = AdvancedSnapshot(0,emptyList()),
+    val advancedStatus: String = "",
+    val advancedBusy: Boolean = false,
 )
 
 class CallsActions(
@@ -137,6 +140,7 @@ class CallsActions(
     val setGatewayRoute: (String) -> Unit,
     val refreshGatewayAudio: () -> Unit,
     val simCallFromSlot: (number: String, name: String, slot: Int) -> Unit = { _, _, _ -> },
+    val advancedAction: (Long,Int,String) -> Unit = { _,_,_ -> },
 )
 
 private enum class CallsSection(val label: String, val icon: ImageVector) {
@@ -167,14 +171,15 @@ internal fun CallsScreen(ui: CallsUi, actions: CallsActions, modifier: Modifier 
     val edit: (String) -> Unit = { n -> number = n; section = CallsSection.KEYPAD }
 
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        if (ui.callState != LinkService.CALL_IDLE) {
+        if (ui.callState != LinkService.CALL_IDLE || ui.advanced.calls.isNotEmpty()) {
             // Leave screen space for the dialer and allow the optional controls
             // to scroll independently at large text sizes or in landscape.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val panelLimit = maxHeight * 0.66f
                 Column(Modifier.fillMaxWidth().heightIn(max = panelLimit)
                     .verticalScroll(rememberScrollState())) {
-                    ActiveCallCard(ui, actions)
+                    RemoteAdvancedCalls(ui.advanced,ui.advancedStatus,ui.advancedBusy,actions.advancedAction)
+                    if (ui.callState != LinkService.CALL_IDLE) ActiveCallCard(ui, actions)
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -242,14 +247,14 @@ private fun ActiveCallCard(ui: CallsUi, actions: CallsActions) {
         )
         Text(ui.callDisplay, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
-        if (ui.controlsRestricted) {
+        if (ui.controlsRestricted && ui.advanced.calls.isEmpty()) {
             Text("Concurrent SIM calls or call waiting: use the Gateway phone for Answer, Decline or Hangup.",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium)
         }
         // Essential call actions precede optional audio routing controls, so
         // the user can reach them immediately even in the scrolled layout.
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        if (ui.advanced.calls.isEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             if (ringing) {
                 FilledTonalButton(
                     onClick = actions.reject,

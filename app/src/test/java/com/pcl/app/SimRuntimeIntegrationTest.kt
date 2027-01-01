@@ -69,11 +69,14 @@ class SimRuntimeIntegrationTest {
         val service = source("LinkService")
         val session = service.substringAfter("private fun runSession(")
             .substringBefore("private fun closeSocket()")
-        val wrapper = session.indexOf("withFrameWriter(openOutput = { s.outputStream }, run = { w ->")
+        val wrapper = session.indexOf("withFrameWriter(openOutput = {")
         val outputOwnerCheck = session.indexOf("if (!alive(gen) || socket !== s) return@withFrameWriter")
         val publishWriter = session.indexOf("writer = w")
-        val setup = session.indexOf("val input = FrameReader(DataInputStream(BufferedInputStream(s.inputStream")
+        val setup = session.indexOf("val input = FrameReader(DataInputStream(BufferedInputStream(rawInput ?: s.inputStream")
         val cleanup = session.indexOf("}) { w ->")
+        assertTrue(session.indexOf("SecurePairingStore.load(") > wrapper)
+        assertTrue(session.indexOf("SecureStreams.establish(") in wrapper until outputOwnerCheck)
+        assertTrue(session.indexOf("secure?.close()") > cleanup)
         assertTrue("Output opener and input setup must both be protected by the session cleanup",
             wrapper >= 0 && outputOwnerCheck > wrapper && publishWriter > outputOwnerCheck &&
                 setup > publishWriter && cleanup > setup)

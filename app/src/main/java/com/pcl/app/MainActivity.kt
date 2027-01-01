@@ -423,10 +423,14 @@ class MainActivity : ComponentActivity() {
                         gatewayVolumeMode = service?.gatewayVolumeMode ?: "AUTO",
                         gatewayAvailableAudioRoutes = service?.gatewayAvailableAudioRoutes.orEmpty(),
                         availableSimSlots = service?.availableSimSlots.orEmpty(),
+                        advanced = service?.advancedSnapshot() ?: AdvancedSnapshot(0,emptyList()),
+                        advancedStatus = service?.advancedStatus().orEmpty(),
+                        advancedBusy = service?.advancedBusy() == true,
                     ),
                     actions = CallsActions(
                         simCall = { number, name -> service?.dial(number, name) },
                         simCallFromSlot = { number, name, slot -> service?.dialWithSim(number, name, slot) },
+                        advancedAction = { id,action,digit -> service?.requestAdvanced(id,action,digit) },
                         answer = { service?.answer() },
                         reject = { service?.reject() },
                         hangUp = { service?.hangUp() },
@@ -592,6 +596,31 @@ class MainActivity : ComponentActivity() {
                         }
                         if (audioTesting) TextButton(onClick = { audioTest?.cancel() },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel test") }
+                    }
+                }
+
+                if (screen == MainTab.HOME && setupReady && !remote) {
+                    val dialer = GatewayInCallService.isDefault(this@MainActivity)
+                    SectionCard(title = "Advanced call controls", subtitle = "Hold, resume, swap, conference and DTMF on the encrypted link", icon = Icons.Default.Call) {
+                        Text(if (dialer) "Android phone app authorization granted" else "Optional: make PCL the Gateway's default phone app.")
+                        Text("The Gateway still handles cellular audio. Android and your carrier determine which operations are available.", style = MaterialTheme.typography.bodySmall)
+                        if (!dialer) {
+                            var confirmDialer by remember { mutableStateOf(false) }
+                            OutlinedButton(onClick = { confirmDialer = true }, enabled = !running,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Authorize advanced controls") }
+                            if (confirmDialer) AlertDialog(onDismissRequest = { confirmDialer = false },
+                                title = { Text("Change default phone app?") },
+                                text = { Text("PCL will handle local incoming and ongoing call screens, even when the Bluetooth link is stopped. You can switch back in Android default app settings. Advanced remote actions require secure pairing on both phones.") },
+                                confirmButton = { TextButton(onClick = { confirmDialer = false; runCatching { GatewayDialerRole.request(this@MainActivity) } }) { Text("Continue") } },
+                                dismissButton = { TextButton(onClick = { confirmDialer = false }) { Text("Cancel") } })
+                        } else {
+                            OutlinedButton(onClick = { startActivity(Intent(this@MainActivity,GatewayDialActivity::class.java)) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open local dialer") }
+                            if (GatewayInCallService.local.value.isNotEmpty()) OutlinedButton(
+                                onClick = { startActivity(Intent(this@MainActivity,GatewayInCallActivity::class.java)) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open ongoing calls") }
+                            TextButton(onClick = { runCatching { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) } }) { Text("Android default apps") }
+                        }
                     }
                 }
 

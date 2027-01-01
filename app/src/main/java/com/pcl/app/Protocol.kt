@@ -34,6 +34,7 @@ object Protocol {
     // Optional HELLO extension: only correlated query responses refresh ring liveness.
     const val CALL_STATE_REFRESH_ID = "CALL_STATE_REFRESH_ID"
     const val LINK_PROBE = "LINK_PROBE_V1"
+    const val ADVANCED_CALLS = "ADVANCED_CALLS_V1"
 }
 
 /**
@@ -45,13 +46,13 @@ object Commands {
     /** Sent by the Remote; handled only on the Gateway. */
     val GATEWAY_HANDLES = setOf(
         "ANSWER", "REJECT", "HANGUP", "DIAL", "DIAL_SIM", "CALL_LOG_ACK", "SYNC_CONTACTS", "CALL_STATE_QUERY",
-        "AUDIO_VOLUME", "AUDIO_STEP", "AUDIO_ROUTE", "AUDIO_QUERY", "AUDIO_MODE", "LINK_PING", "LINK_PONG"
+        "AUDIO_VOLUME", "AUDIO_STEP", "AUDIO_ROUTE", "AUDIO_QUERY", "AUDIO_MODE", "LINK_PING", "LINK_PONG", "ADV_REQUEST"
     )
 
     /** Sent by the Gateway; handled only on the Remote. */
     val REMOTE_HANDLES = setOf(
         "CALL", "CALL_LOGGED", "CALL_RESULT", "CONTACTS_HASH", "CONTACTS_BEGIN", "CONTACTS", "CONTACTS_END",
-        "CONTACTS_RESULT", "AUDIO_STATUS", "AUDIO_RESULT", "LINK_PING", "LINK_PONG"
+        "CONTACTS_RESULT", "AUDIO_STATUS", "AUDIO_RESULT", "LINK_PING", "LINK_PONG", "ADV_STATE", "ADV_RESULT"
     )
 }
 

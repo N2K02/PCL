@@ -133,6 +133,14 @@ public final class NativeProbe extends Instrumentation {
         }
     }
     private static void verify(Class<?> bridge) throws Exception {
+        var advanced=bridge.getDeclaredMethod("advancedPolicy",int.class,int.class,int.class,int.class,int.class);
+        advanced.setAccessible(true);
+        check(((Integer)advanced.invoke(null,0,1,1,1,0))==49,"native active hold and DTMF");
+        check(((Integer)advanced.invoke(null,0,2,17,1,0))==36,"native held swap");
+        check(((Integer)advanced.invoke(null,0,1,31,0,0))==0,"native unverified account blocked");
+        check(((Integer)advanced.invoke(null,2,0,0,0,35))==1,"native DTMF digit");
+        check(((Integer)advanced.invoke(null,2,0,0,0,65))==0,"native DTMF invalid");
+        Log.i("N2K02-NativeSmoke","Verified Rust advanced call authorization");
         var tone=bridge.getDeclaredMethod("voiceTone",short[].class);
         var loop=bridge.getDeclaredMethod("voiceLoopback",short[].class,short[].class,float[].class);
         tone.setAccessible(true);loop.setAccessible(true);

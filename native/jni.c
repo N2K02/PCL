@@ -170,3 +170,8 @@ JNIEXPORT jboolean JNICALL Java_com_pcl_app_NativeApp_voiceTone(JNIEnv *env,jcla
  (*env)->ReleaseShortArrayElements(env,output,dst,ok?0:JNI_ABORT);
  return ok&&!(*env)->ExceptionCheck(env)?JNI_TRUE:JNI_FALSE;
 }
+
+extern int32_t advanced_policy(int32_t,int32_t,int32_t,int32_t,int32_t);
+JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_advancedPolicy(JNIEnv *env,jclass cls,jint op,jint state,jint caps,jint eligible,jint argument){
+ (void)env;(void)cls;return advanced_policy(op,state,caps,eligible,argument);
+}
