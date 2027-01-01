@@ -1,4 +1,5 @@
 ## Experimental
+- Improved: Native contact offset parsing stops as soon as its allocated output capacity is exhausted.
 - Improved: Advanced call snapshots decode and validate in the Rust wire engine.
 - Fixed: Invalid, ambiguous or overflowing call identifiers and duplicate records fail closed.
 - Added: Regression tests for canonical snapshots, malformed records and numeric boundaries.
