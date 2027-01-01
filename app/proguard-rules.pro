@@ -16,7 +16,7 @@
 }
 
 # Signed instrumentation invokes the exact outbound snapshot serializer.
--keep,allowoptimization class com.pcl.app.ContactPayload {
+-keep class com.pcl.app.ContactPayload {
     public static final com.pcl.app.ContactPayload INSTANCE;
-    public java.util.List chunks(java.util.List,int,boolean,kotlin.jvm.functions.Function0);
+    public java.util.List chunks(java.util.List,int,boolean,java.lang.Runnable);
 }

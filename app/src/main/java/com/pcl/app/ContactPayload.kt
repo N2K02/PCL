@@ -15,9 +15,9 @@ internal object ContactPayload {
     private fun clean(s: String): String =
         s.replace('|', ' ').replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim()
 
-    fun chunks(list: List<Contact>, maxChars: Int = 12000, nativeEnabled: Boolean = true, onNative: (() -> Unit)? = null): List<String>? {
+    fun chunks(list: List<Contact>, maxChars: Int = 12000, nativeEnabled: Boolean = true, onNative: Runnable? = null): List<String>? {
         require(maxChars in 1..12000)
-        if (nativeEnabled && NativeApp.AVAILABLE) nativeChunks(list, maxChars)?.let { onNative?.invoke(); return it }
+        if (nativeEnabled && NativeApp.AVAILABLE) nativeChunks(list, maxChars)?.let { onNative?.run(); return it }
         return managedChunks(list, maxChars)
     }
 

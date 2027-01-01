@@ -53,13 +53,9 @@ public final class NativeProbe extends Instrumentation {
             Object payloadObject=payload.getField("INSTANCE").get(null);
             java.util.ArrayList<Object> outbound=new java.util.ArrayList<>();
             for(int i=0;i<150;i++)outbound.add(contact.newInstance(" Synthetic|User "+i+" "," 123"+i+" "));
-            Class<?> callback=Class.forName("kotlin.jvm.functions.Function0",true,loader);
             final boolean[] used={false};
-            Object listener=java.lang.reflect.Proxy.newProxyInstance(loader,new Class<?>[]{callback},(proxy,method,values)->{
-                if(method.getName().equals("invoke")){used[0]=true;return Class.forName("kotlin.Unit",true,loader).getField("INSTANCE").get(null);}
-                return null;
-            });
-            var chunks=payload.getMethod("chunks",java.util.List.class,int.class,boolean.class,callback);
+            Runnable listener=()->used[0]=true;
+            var chunks=payload.getMethod("chunks",java.util.List.class,int.class,boolean.class,Runnable.class);
             Object expected=chunks.invoke(payloadObject,outbound,12000,false,null);
             Object candidate=chunks.invoke(payloadObject,outbound,12000,true,listener);
             check(used[0]&&expected.equals(candidate),"actual Rust outgoing contact snapshot parity");
