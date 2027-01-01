@@ -60,7 +60,13 @@ class PublicReleaseContract(unittest.TestCase):
         for source in (ROOT / "app/src/main").rglob("*.kt"):
             self.assertNotIn("configureAutoInstall(", source.read_text(), str(source))
         updater = (ROOT / "app/src/main/java/com/pcl/app/LiveUpdater.kt").read_text()
-        self.assertIn("UpdateInstallGuard { Hub.service == null }", updater)
+        self.assertIn("val installGuard = UpdateInstallGuard {", updater)
+        self.assertIn("CallSafetyPolicy.mayInstall(Hub.service != null", updater)
+        self.assertIn("GatewayInCallService.local.value.isNotEmpty()", updater)
+        self.assertIn("CallSafetyPolicy.telecomBusy(app)", updater)
+        policy = (ROOT / "app/src/main/java/com/pcl/app/CallSafetyPolicy.kt").read_text()
+        self.assertIn("!linkActive && !localCalls && telecomBusy == false", policy)
+        self.assertIn(".getOrDefault(true)", policy)
 
     def test_unused_compose_preview_dependencies_removed(self):
         build = (ROOT / "app/build.gradle.kts").read_text()
