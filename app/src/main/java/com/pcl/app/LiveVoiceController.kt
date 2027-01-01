@@ -55,6 +55,7 @@ internal class LiveVoiceController(
     private val lifecycle=Executors.newSingleThreadExecutor()
     val status=MutableStateFlow("Audio stays on Gateway")
     private val random=SecureRandom()
+    private var allowedOwner:FrameWriter?=null
     private var allowedId=0L
     private var expires=0L
     @Volatile private var closing=false
@@ -75,12 +76,13 @@ internal class LiveVoiceController(
     fun allowGateway(){
         if(!gateway()||!canStart()||GatewayAudioAccess.get()==null||
             GatewayAudioAccess.status.value!="Supported"){message("Check Gateway cellular audio access first");return}
+        allowedOwner=owner()?:return
         allowedId=LiveVoicePolicy.singleActive(snapshot())?:return
         expires=SystemClock.elapsedRealtime()+60_000
         message("Remote audio allowed for this call · 60 seconds")
         val deadline=expires
         main.postDelayed({
-            if(expires==deadline && current==null){allowedId=0;expires=0;message("Audio consent expired")}
+            if(expires==deadline && current==null){allowedOwner=null;allowedId=0;expires=0;message("Audio consent expired")}
         },60_000)
     }
     fun requestRemote(){
@@ -138,11 +140,11 @@ internal class LiveVoiceController(
             val now=SystemClock.elapsedRealtime()
             val snap=snapshot()
             if(!canStart()||snap.revision!=revision||!LiveVoicePolicy.matches(snap,id)||
-                !LiveVoicePolicy.consentMatches(id,allowedId,expires,now)||
+                allowedOwner!==w||!LiveVoicePolicy.consentMatches(id,allowedId,expires,now)||
                 GatewayAudioAccess.status.value!="Supported"){
                 control(w,arrayOf("VOICE_STOP",lease.toString(),"Gateway consent or audio access required"));return
             }
-            allowedId=0;expires=0
+            allowedOwner=null;allowedId=0;expires=0
             val s=create(w,lease,id,true)?:return
             prepare(s){s.stage=2;control(w,arrayOf("VOICE_READY",lease.toString()))}
             return
@@ -208,21 +210,21 @@ internal class LiveVoiceController(
         Thread({
             try{
                 while(allowed(s)){
-                    if(!endpoint.healthy()||SystemClock.elapsedRealtime()-s.lastPacket>3500)break
+                    if((s.gateway&&!GatewayInCallService.isDefault(context))||!endpoint.healthy()||SystemClock.elapsedRealtime()-s.lastPacket>3500)break
                     Thread.sleep(800)
                 }
             }catch(_:Throwable){}finally{failure()}
         },"pcl-voice-watchdog").start()
     }
     fun validate(){
-        if(allowedId!=0L && (!visible(true)||!LiveVoicePolicy.matches(snapshot(),allowedId)||owner()==null)){
-            allowedId=0;expires=0;message("Audio consent cleared")
+        if(allowedId!=0L && (!visible(true)||!LiveVoicePolicy.matches(snapshot(),allowedId)||owner()!==allowedOwner)){
+            allowedOwner=null;allowedId=0;expires=0;message("Audio consent cleared")
         }
         current?.let{if(!allowed(it))stop("Call or link changed · audio stays on Gateway")}
     }
-    fun disconnected(w:FrameWriter){if(current?.owner===w)stop("Link disconnected",false);if(owner()==null){allowedId=0;expires=0}}
+    fun disconnected(w:FrameWriter){if(current?.owner===w)stop("Link disconnected",false);if(allowedOwner===w){allowedOwner=null;allowedId=0;expires=0}}
     fun stop(reason:String="Audio returned to Gateway",notify:Boolean=true){
-        allowedId=0;expires=0
+        allowedOwner=null;allowedId=0;expires=0
         val s=current
         if(s==null){message(reason);return}
         current=null;s.stopped.set(true);closing=true

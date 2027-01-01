@@ -162,7 +162,9 @@ internal class GatewayInCallService : InCallService() {
                     AdvancedCallPolicy.END->after==null&&entries.values.none{it.id==p.id}
                     // Conference creation is confirmed by the changed Telecom call graph,
                     // not by the void invocation returning.
-                    AdvancedCallPolicy.CONFERENCE->remote.size<p.before.size&&remote.isNotEmpty()
+                    AdvancedCallPolicy.CONFERENCE->ordered.any { (call,entry) ->
+                        call.children.size >= 2 && (entry.id==p.id || call.children.any { child -> entries[child]?.id==p.id })
+                    }
                     else->false
                 }
                 if(confirmed)finishPending("Confirmed by Telecom")
