@@ -211,7 +211,10 @@ impl JitterBuffer {
     }
     pub fn push(&mut self,p:Packet)->bool{
         let Some(distance)=p.sequence.checked_sub(self.next) else{return false};
-        if distance>=MAX_QUEUED as u32||self.queue.len()>=MAX_QUEUED||self.queue.contains_key(&p.sequence){return false}
+        if distance>=MAX_QUEUED as u32 {
+            if !self.started && self.queue.is_empty() {self.next=p.sequence;self.warmup=0;} else {return false}
+        }
+        if self.queue.len()>=MAX_QUEUED||self.queue.contains_key(&p.sequence){return false}
         self.queue.insert(p.sequence,p);true
     }
     pub fn tick(&mut self)->Playout{
@@ -302,5 +305,6 @@ impl JitterBuffer {
         assert_eq!(j.queued(),12);
         assert!(!j.push(p(17)));
         assert!(matches!(j.tick(),Playout::Packet(x) if x.sequence==5));
+        let mut stalled=JitterBuffer::new(0);assert!(stalled.push(p(30)));assert!(!stalled.push(p(29)));assert_eq!(stalled.queued(),1);
     }
 }

@@ -365,3 +365,5 @@ mod secure_jni;
 mod voice_jni;
 
 mod advanced_policy;
+
+mod live_voice;

@@ -6,6 +6,11 @@ public final class NativeApp {
     public static final boolean AVAILABLE;
     static { boolean ok; try { System.loadLibrary("n2k02_app_native"); ok = true; }
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
+    static native long voiceStreamNew(long lease);
+    static native void voiceStreamClose(long handle);
+    static native int voiceStreamEncode(long handle, short[] pcm, byte[] output);
+    static native boolean voiceStreamPush(long handle, byte[] packet);
+    static native int voiceStreamRender(long handle, short[] output);
     static native int advancedPolicy(int op, int state, int caps, int eligible, int argument);
     static native boolean voiceTone(short[] output);
     static native boolean voiceLoopback(short[] input, short[] output, float[] metrics);

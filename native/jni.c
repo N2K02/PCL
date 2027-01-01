@@ -175,3 +175,36 @@ extern int32_t advanced_policy(int32_t,int32_t,int32_t,int32_t,int32_t);
 JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_advancedPolicy(JNIEnv *env,jclass cls,jint op,jint state,jint caps,jint eligible,jint argument){
  (void)env;(void)cls;return advanced_policy(op,state,caps,eligible,argument);
 }
+
+extern void *voice_stream_new(int64_t);
+extern void voice_stream_close(void*);
+extern int32_t voice_stream_encode(void*,const int16_t*,uint8_t*);
+extern int32_t voice_stream_push(void*,const uint8_t*,size_t);
+extern int32_t voice_stream_render(void*,int16_t*);
+JNIEXPORT jlong JNICALL Java_com_pcl_app_NativeApp_voiceStreamNew(JNIEnv *env,jclass cls,jlong lease){
+ (void)env;(void)cls;return (jlong)(uintptr_t)voice_stream_new(lease);
+}
+JNIEXPORT void JNICALL Java_com_pcl_app_NativeApp_voiceStreamClose(JNIEnv *env,jclass cls,jlong h){
+ (void)env;(void)cls;voice_stream_close((void*)(uintptr_t)h);
+}
+JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_voiceStreamEncode(JNIEnv *env,jclass cls,jlong h,jshortArray pcm,jbyteArray output){
+ (void)cls;if(!h||!pcm||!output||(*env)->GetArrayLength(env,pcm)!=320||(*env)->GetArrayLength(env,output)!=1288)return -1;
+ jshort samples[320];uint8_t data[1288];(*env)->GetShortArrayRegion(env,pcm,0,320,samples);
+ if((*env)->ExceptionCheck(env))return -1;
+ jint n=voice_stream_encode((void*)(uintptr_t)h,samples,data);
+ if(n>0&&n<=1288)(*env)->SetByteArrayRegion(env,output,0,n,(jbyte*)data);
+ return (*env)->ExceptionCheck(env)?-1:n;
+}
+JNIEXPORT jboolean JNICALL Java_com_pcl_app_NativeApp_voiceStreamPush(JNIEnv *env,jclass cls,jlong h,jbyteArray packet){
+ (void)cls;if(!h||!packet)return JNI_FALSE;
+ jsize n=(*env)->GetArrayLength(env,packet);if(n<13||n>1288)return JNI_FALSE;
+ jbyte data[1288];(*env)->GetByteArrayRegion(env,packet,0,n,data);
+ if((*env)->ExceptionCheck(env))return JNI_FALSE;
+ return voice_stream_push((void*)(uintptr_t)h,(uint8_t*)data,(size_t)n)?JNI_TRUE:JNI_FALSE;
+}
+JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_voiceStreamRender(JNIEnv *env,jclass cls,jlong h,jshortArray output){
+ (void)cls;if(!h||!output||(*env)->GetArrayLength(env,output)!=320)return -1;
+ jshort data[320];jint n=voice_stream_render((void*)(uintptr_t)h,data);
+ if(n>=0)(*env)->SetShortArrayRegion(env,output,0,320,data);
+ return (*env)->ExceptionCheck(env)?-1:n;
+}

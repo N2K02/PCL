@@ -70,7 +70,7 @@ internal class GatewayInCallService : InCallService() {
     @SuppressLint("MissingPermission")
     private fun simEligible(c:Call):Boolean=runCatching{
         val d=c.details
-        if(d.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)||d.hasProperty(Call.Details.PROPERTY_EXTERNAL_CALL)||
+        if(d.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)||d.hasProperty(Call.Details.PROPERTY_IS_EXTERNAL_CALL)||
             d.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE)||
             (Build.VERSION.SDK_INT>=29&&d.hasProperty(Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL)))return false
         val account=d.accountHandle?:return false
@@ -179,7 +179,7 @@ internal class GatewayInCallService : InCallService() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n=Notification.Builder(this,if(ringing)CHANNEL_RING else CHANNEL_CALL)
-            .setSmallIcon(R.drawable.ic_stat_app).setCategory(Notification.CATEGORY_CALL)
+            .setSmallIcon(com.pcl.app.R.drawable.ic_stat_app).setCategory(Notification.CATEGORY_CALL)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentTitle(if(ringing)"Incoming phone call" else "Ongoing phone call")
             .setContentText("Open PCL phone controls").setContentIntent(intent)
@@ -211,7 +211,7 @@ internal class GatewayInCallService : InCallService() {
             return
         }
         pendingRemote=Pending(owner,id,action,snapshot.calls,reply)
-        if(!execute(call,action,digit,true))finishPending("Telecom rejected request")
+        if(!execute(call,action,digit,owner))finishPending("Telecom rejected request")
         else if(pendingRemote!=null)main.postDelayed(expire,5000)
     }
     fun executeLocal(id:Long,action:Int,digit:String=""):Boolean{
