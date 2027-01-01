@@ -30,6 +30,12 @@ class SettingsConsistencyContractTest {
         assertTrue(main.contains("N2K02SettingsGroup(title = \"Required access\")"))
         assertTrue(main.contains("requestPermissions(arrayOf(permission), 1)"))
         assertTrue(main.contains("enabled = !running"))
+        assertTrue("Settings page is retained when theme/font changes recreate the Activity",
+            main.contains("var screen by rememberSaveable"))
+        assertTrue(main.contains("var showingPermissions by rememberSaveable"))
+        assertTrue(main.contains("key(screen, showingPermissions) { rememberScrollState() }"))
+        assertTrue(main.contains("if (savedInstanceState == null) handleOpenTab(intent)"))
+        assertTrue(main.contains("onClick = if (enabled) onClick else null"))
     }
 
     @Test fun incomingAndInAppCallControlsShareReadableSemanticColors() {

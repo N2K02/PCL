@@ -62,6 +62,9 @@ for role in gateway remote; do
   reliability screen "$PKG" "$OUT" "settings-$role" Settings "Manage your connection" Permissions
   reliability tap "$PKG" Permissions
   reliability screen "$PKG" "$OUT" "permissions-$role" Permissions "Phone role" Gateway Remote
+  if [ "$role" = gateway ]; then
+    reliability appearance "$PKG" "$OUT" permissions-dark-large Permissions "Phone role" Gateway
+  fi
   reliability tap "$PKG" Settings
   if [ "$role" = gateway ]; then reliability appearance "$PKG" "$OUT" settings-dark-large Settings "Manage your connection" Permissions; fi
   reliability tap "$PKG" Quit

@@ -59,10 +59,12 @@ import dev.n2k02.theme.N2K02SettingsGroup
 import dev.n2k02.theme.N2K02SettingsRow
 import dev.n2k02.theme.N2K02SettingsDivider
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -108,7 +110,7 @@ class MainActivity : ComponentActivity() {
         CallHistory.init(this)
         Favourites.init(this)
         LiveUpdater.init(this)
-        handleOpenTab(intent)
+        if (savedInstanceState == null) handleOpenTab(intent)
         setContent {
             val dark = isSystemInDarkTheme()
             SideEffect {
@@ -303,8 +305,9 @@ class MainActivity : ComponentActivity() {
             val required = corePerms() + if (role == LinkService.ROLE_GATEWAY) gatewayPerms() else emptyList()
             roleSelected && required.distinct().all { granted(it) }
         }
-        var screen by remember { mutableStateOf(if (setupReady) MainTab.HOME else MainTab.SETTINGS) }
-        var showingPermissions by remember { mutableStateOf(false) }
+        var screen by rememberSaveable { mutableStateOf(if (setupReady) MainTab.HOME else MainTab.SETTINGS) }
+        var showingPermissions by rememberSaveable { mutableStateOf(false) }
+        val pageScroll = key(screen, showingPermissions) { rememberScrollState() }
         BackHandler(enabled = showingPermissions && screen == MainTab.SETTINGS) { showingPermissions = false }
         BackHandler(enabled = screen == MainTab.UPDATE || screen == MainTab.CALLS) {
             screen = if (screen == MainTab.CALLS) MainTab.HOME else MainTab.SETTINGS
@@ -403,7 +406,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.padding(insets),
                 )
             } else Column(
-                Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
+                Modifier.fillMaxSize().padding(insets).verticalScroll(pageScroll)
                     .padding(
                         horizontal = if (screen == MainTab.SETTINGS) 12.dp else 18.dp,
                         vertical = if (screen == MainTab.SETTINGS) 8.dp else 12.dp,
@@ -739,8 +742,12 @@ private fun RoleChoiceRow(title: String, description: String, icon: androidx.com
     chosen: Boolean, enabled: Boolean, onClick: () -> Unit) {
     N2K02SettingsRow(
         title = title, subtitle = description, icon = icon,
-        modifier = Modifier.semantics { selected = chosen },
-        enabled = enabled, onClick = onClick, showChevron = false,
+        modifier = Modifier.semantics {
+            selected = chosen
+            if (!enabled) disabled()
+        },
+        // A running link locks role changes, but the active role remains readable.
+        onClick = if (enabled) onClick else null, showChevron = false,
         trailing = { if (chosen) N2K02DashboardStatusChip("Selected", N2K02DashboardTone.GOOD, compact = true) },
     )
 }
