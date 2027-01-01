@@ -83,3 +83,25 @@ JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_chunkContacts(JNIEnv *env,jcla
  (*env)->ReleaseStringChars(env,raw,r);
  return (*env)->ExceptionCheck(env)?-1:result;
 }
+
+extern int64_t receive_state(int64_t,int32_t,int64_t);
+JNIEXPORT jlong JNICALL Java_com_pcl_app_NativeApp_receiveState(JNIEnv *env,jclass cls,jlong state,jint op,jlong arg){
+ (void)env;(void)cls;return receive_state(state,op,arg);
+}
+extern int32_t contact_hash_format(const uint16_t*,size_t);
+JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_contactHashFormat(JNIEnv *env,jclass cls,jstring value){
+ (void)cls;if(!value)return 0;
+ jsize n=(*env)->GetStringLength(env,value);
+ if(n!=64)return 0;
+ jchar text[64];(*env)->GetStringRegion(env,value,0,n,text);
+ if((*env)->ExceptionCheck(env))return -1;
+ return contact_hash_format(text,(size_t)n);
+}
+extern int64_t ring_state(int32_t,int64_t,int64_t,int64_t,int32_t,int64_t,int64_t);
+JNIEXPORT jlong JNICALL Java_com_pcl_app_NativeApp_ringState(JNIEnv *env,jclass cls,jint op,jlong confirmed,jlong max,jlong now,jint refresh,jlong response,jlong pending){
+ (void)env;(void)cls;return ring_state(op,confirmed,max,now,refresh,response,pending);
+}
+extern int32_t recovery_state(int32_t,int32_t);
+JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_recoveryState(JNIEnv *env,jclass cls,jint awaiting,jint idle){
+ (void)env;(void)cls;return recovery_state(awaiting,idle);
+}

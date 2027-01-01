@@ -98,9 +98,10 @@ jobs:
           prev=""
           if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then prev="$last"; fi
           if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
-          changes=$(git log --no-merges --pretty='- %s' "$range" | head -40)
-          [ -n "$changes" ] || changes="- Maintenance and build updates"
-
+          python3 .github/scripts/release_notes.py --self-test || exit 1
+          channel=stable
+          [ "$GITHUB_EVENT_NAME" != "pull_request" ] || channel=experimental
+          changes=$(python3 .github/scripts/release_notes.py RELEASE_NOTES.md "$channel") || exit 1
           {
             echo "## $APP $ver"
             echo "Version code: $VERSION_CODE"
@@ -174,6 +175,7 @@ jobs:
 
       - name: Test and build APK
         run: |
+          sed -i "1c## $APP $VERSION${VERSION_SUFFIX:-}" release-notes.md
           echo "Android SDK: ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew

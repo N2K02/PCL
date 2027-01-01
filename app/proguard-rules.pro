@@ -20,3 +20,9 @@
     public static final com.pcl.app.ContactPayload INSTANCE;
     public java.util.List chunks(java.util.List,int,boolean,java.lang.Runnable);
 }
+
+# Signed isolated fixture calls the same production session reducers.
+-keep class com.pcl.app.ContactReceiveSnapshot { *; }
+-keep class com.pcl.app.ContactReceiveSnapshot$Completed { *; }
+-keep class com.pcl.app.RemoteRingDeadline { *; }
+-keep class com.pcl.app.SimCallRecoveryGuard { *; }

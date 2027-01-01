@@ -5,10 +5,25 @@ import re
 import unittest
 import xml.etree.ElementTree as ET
 from neutral_palette import self_test as neutral_self_test
+from release_notes import validate as validate_release_notes, self_test as release_notes_self_test
 
 ROOT = Path(__file__).resolve().parents[2]
 
 class PublicReleaseContract(unittest.TestCase):
+    def test_curated_release_notes_all_channels(self):
+        release_notes_self_test()
+        text = (ROOT / "RELEASE_NOTES.md").read_text()
+        experimental = validate_release_notes(text, "experimental")
+        stable = validate_release_notes(text, "stable")
+        self.assertGreaterEqual(len(experimental.splitlines()), 3)
+        self.assertGreaterEqual(len(stable.splitlines()), 3)
+        self.assertNotEqual(experimental, stable)
+        workflow = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn("python3 .github/scripts/release_notes.py RELEASE_NOTES.md", workflow)
+        self.assertIn("### What's new", workflow)
+        self.assertNotIn("changes=$(git log", workflow)
+        self.assertIn("release-notes.md", workflow)
+
     def test_neutral_frame_rejects_navy_and_light(self):
         neutral_self_test()
 
@@ -29,6 +44,12 @@ class PublicReleaseContract(unittest.TestCase):
         # The dark parent defaults to light navigation icons. API 26 must not
         # reference the API 27-only windowLightNavigationBar attribute.
         self.assertNotIn("android:windowLightNavigationBar", roles)
+
+    def test_unused_compose_preview_dependencies_removed(self):
+        build = (ROOT / "app/build.gradle.kts").read_text()
+        self.assertNotIn("androidx.compose.ui:ui-tooling", build)
+        for path in (ROOT / "app/src").rglob("*.kt"):
+            self.assertNotIn("androidx.compose.ui.tooling.preview", path.read_text())
 
     def test_token_free_source(self):
         for p in (ROOT / '.github/workflows').glob('*.yml'):

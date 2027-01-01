@@ -6,6 +6,10 @@ public final class NativeApp {
     public static final boolean AVAILABLE;
     static { boolean ok; try { System.loadLibrary("n2k02_app_native"); ok = true; }
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
+    public static native long receiveState(long state, int op, long arg);
+    public static native int contactHashFormat(String value);
+    public static native long ringState(int op, long confirmed, long max, long now, int refresh, long response, long pending);
+    public static native int recoveryState(int awaiting, int idle);
     public static native int countContacts(String value);
     public static native int[] contactRows(String value);
     public static native int chunkContacts(String raw, int[] ends, char[] out, int[] chunkEnds, int maxChars);

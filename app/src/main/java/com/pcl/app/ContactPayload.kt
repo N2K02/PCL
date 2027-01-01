@@ -195,22 +195,57 @@ internal class ContactTransferGate {
 }
 
 /** Bind each received snapshot to the checksum offered immediately before BEGIN. */
-internal class ContactReceiveSnapshot {
+internal class ContactReceiveSnapshot(private val nativeEnabled: Boolean = true) {
     data class Completed(val data: String?, val hash: String?)
     private var offered: String? = null
     private var receivingHash: String? = null
     private var buffer: StringBuilder? = null
+    var lastUsedNative = false
+        private set
+
+    /** Pure packed state is only flags and length; actual hash/blob never cross JNI. */
+    private fun state(): Long = (if (offered != null) 1L else 0L) or
+        (if (receivingHash != null) 2L else 0L) or (if (buffer != null) 4L else 0L) or
+        ((buffer?.length?.toLong() ?: 0L) shl 3)
+
+    private fun step(op: Int, arg: Long = 0): Long? {
+        lastUsedNative = false
+        if (!nativeEnabled || !NativeApp.AVAILABLE) return null
+        val previous = state()
+        val result = try { NativeApp.receiveState(previous, op, arg) } catch (_: LinkageError) { -1L }
+        if (result < 0L || result and (((1L shl 27) - 1) or (1L shl 32)).inv() != 0L) return null
+        val length = (result and ((1L shl 27) - 1)) ushr 3
+        if (length > ContactPayload.MAX_CHARS || (result and 4L == 0L && length != 0L)) return null
+        lastUsedNative = true
+        return result
+    }
 
     fun offer(hash: String): Boolean {
-        offered = hash.takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) }
+        val valid = if (nativeEnabled && NativeApp.AVAILABLE)
+            try { NativeApp.contactHashFormat(hash).takeIf { it in 0..1 }?.let { it == 1 } }
+            catch (_: LinkageError) { null }
+        else null
+        val accepted = valid ?: hash.matches(Regex("[a-fA-F0-9]{64}"))
+        val next = step(0, if (accepted) 1L else 0L)
+        offered = hash.takeIf { accepted && (next == null || next and 1L != 0L) }
         return offered != null
     }
+
     fun begin() {
-        receivingHash = offered
-        buffer = StringBuilder()
+        val next = step(1)
+        receivingHash = offered.takeIf { next == null || next and 2L != 0L }
+        buffer = if (next == null || next and 4L != 0L) StringBuilder() else null
     }
+
     fun append(chunk: String): Boolean {
+        val next = step(2, chunk.length.toLong())
         val current = buffer ?: return true
+        if ((next != null && next and (1L shl 32) != 0L) ||
+            (next == null && chunk.length > ContactPayload.MAX_CHARS - current.length)) {
+            buffer = null
+            return false
+        }
+        // Bound Kotlin allocation too; no native result can allow oversized data.
         if (chunk.length > ContactPayload.MAX_CHARS - current.length) {
             buffer = null
             return false
@@ -218,18 +253,23 @@ internal class ContactReceiveSnapshot {
         current.append(chunk)
         return true
     }
+
     fun end(): Completed {
+        step(3)
         val result = Completed(buffer?.toString(), receivingHash)
         buffer = null
         receivingHash = null
         return result
     }
+
     fun clear() {
+        step(4)
         offered = null
         receivingHash = null
         buffer = null
     }
 }
+
 
 /** Keep urgent call commands schedulable between contact batches. */
 internal class ContactFrameCursor(frames: List<ByteArray>) {

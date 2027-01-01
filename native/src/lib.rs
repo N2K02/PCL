@@ -275,3 +275,90 @@ xyz	5
   assert!(serialize_contacts(&raw,&[3,1],&mut out,&mut ends,12).is_none());
  }
 }
+
+// Contact transfer lifecycle: only length/presence flags cross JNI. Socket
+// lease, offered/received hash, actual buffer and SHA-256 verification remain
+// Kotlin-owned, so this cannot grant permissions or persist unverified data.
+const RECEIVE_MASK:i64=(1<<27)-1;
+const REJECT:i64=1<<32;
+fn receive_step(state:i64,op:i32,arg:i64)->i64{
+ if state<0||state&!RECEIVE_MASK!=0{return -1}
+ let flags=state&7;let len=state>>3;
+ if len>LIMIT as i64||(flags&4==0&&len!=0){return -1}
+ match op{
+  0 if arg==0||arg==1=>(state&!1)|arg, // new offer
+  1=>(flags&1)|((flags&1)<<1)|4, // begin reset and bind offer
+  2 if arg>=0=>{
+    if flags&4==0{return state}
+    if arg>LIMIT as i64-len {(flags&3)|REJECT}
+    else {flags|((len+arg)<<3)}
+  }
+  3=>flags&1, // end, preserve most recent offer
+  4=>0,
+  _=>-1,
+ }
+}
+#[unsafe(no_mangle)]pub extern "C" fn receive_state(state:i64,op:i32,arg:i64)->i64{receive_step(state,op,arg)}
+
+// The only accepted hash format is 64 hex characters, not a replacement
+// for cryptographic verification or authenticated Bluetooth authority.
+fn hash_format(input:&[u16])->bool{input.len()==64&&input.iter().all(|&x|matches!(x,48..=57|65..=70|97..=102))}
+#[unsafe(no_mangle)]pub unsafe extern "C" fn contact_hash_format(input:*const u16,len:usize)->i32{
+ if input.is_null()||len!=64{return 0}
+ hash_format(unsafe{core::slice::from_raw_parts(input,len)}) as i32
+}
+
+// Remote ring local deadline. Caller has already authenticated/correlated
+// the current Bluetooth session; never acts on a Gateway call.
+const NATIVE_INVALID:i64=i64::MIN;
+fn ring_step(op:i32,confirmed:i64,max:i64,now:i64,refresh:bool,response:i64,pending:i64)->i64{
+ if confirmed<0||max<0||now<0||confirmed>max{return NATIVE_INVALID}
+ match op{
+  0|1=>{
+   if !refresh||now>=confirmed||op==1&&(response<=0||response!=pending){return -1}
+   now.checked_add(3000).map_or(NATIVE_INVALID,|v|v.min(max))
+  }
+  2=>(now>=confirmed) as i64,
+  3=>confirmed.saturating_sub(now).clamp(0,1000),
+  _=>NATIVE_INVALID,
+ }
+}
+#[unsafe(no_mangle)]pub extern "C" fn ring_state(op:i32,confirmed:i64,max:i64,now:i64,refresh:i32,response:i64,pending:i64)->i64{
+ if !(0..=1).contains(&refresh){return NATIVE_INVALID}
+ ring_step(op,confirmed,max,now,refresh!=0,response,pending)
+}
+
+// Reconnection suppression state: old in-flight calls remain invalid until
+// confirmed IDLE. No call command or phone state is synthesized.
+#[unsafe(no_mangle)]pub extern "C" fn recovery_state(awaiting:i32,idle:i32)->i32{
+ if !(0..=1).contains(&awaiting)||!(0..=1).contains(&idle){return -1}
+ if awaiting==0{1}else if idle==1{0}else{2}
+}
+
+#[cfg(test)]mod session_tests{
+ use super::*;
+ #[test]fn contact_session_binding_and_overflow(){
+  let mut s=receive_step(0,0,1);s=receive_step(s,1,0);assert_eq!(s,7);
+  s=receive_step(s,0,0);assert_eq!(s,6); // offered invalid, receiving remains bound
+  s=receive_step(s,2,LIMIT as i64);assert_eq!(s>>3,LIMIT as i64);
+  assert_eq!(receive_step(s,2,1),2|REJECT);
+  assert_eq!(receive_step(2,2,30),2);
+  assert_eq!(receive_step(2,3,0),0);
+  assert_eq!(receive_step(7,3,0),1);
+  assert_eq!(receive_step(7,4,0),0);
+  assert_eq!(receive_step(-1,2,1),-1);
+  assert_eq!(receive_step(0,2,-1),-1);
+  assert!(hash_format(&[65;64]));assert!(!hash_format(&[71;64]));
+ }
+ #[test]fn ring_deadline_and_generation(){
+  assert_eq!(ring_step(1,3000,90000,1000,true,2,1),-1);
+  assert_eq!(ring_step(1,3000,90000,1000,true,1,1),4000);
+  assert_eq!(ring_step(0,3000,90000,0,false,0,0),-1);
+  assert_eq!(ring_step(0,3000,90000,3000,true,0,0),-1);
+  assert_eq!(ring_step(1,90000,90000,89000,true,1,1),90000);
+  assert_eq!(ring_step(2,90000,90000,90000,true,0,0),1);
+  assert_eq!(ring_step(3,3000,90000,2900,true,0,0),100);
+  assert_eq!(ring_step(0,i64::MAX,i64::MAX,i64::MAX-1,true,0,0),NATIVE_INVALID);
+  assert_eq!((recovery_state(0,0),recovery_state(1,0),recovery_state(1,1)),(1,2,0));
+ }
+}

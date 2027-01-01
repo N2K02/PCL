@@ -60,6 +60,45 @@ public final class NativeProbe extends Instrumentation {
             Object candidate=chunks.invoke(payloadObject,outbound,12000,true,listener);
             check(used[0]&&expected.equals(candidate),"actual Rust outgoing contact snapshot parity");
             Log.i("N2K02-NativeSmoke","Verified production Rust outgoing contact snapshot");
+            // Production contact receive lifecycle and ring deadline reducers;
+            // no contact data or live call is used, and no Bluetooth action is triggered.
+            Class<?> receiver=Class.forName(TARGET+".ContactReceiveSnapshot",true,loader);
+            Object rx=receiver.getConstructor(boolean.class).newInstance(true);
+            var offer=receiver.getMethod("offer",String.class);
+            var begin=receiver.getMethod("begin");
+            var append=receiver.getMethod("append",String.class);
+            var end=receiver.getMethod("end");
+            String first="a".repeat(64), second="b".repeat(64);
+            check((Boolean)offer.invoke(rx,first),"native valid hash format");
+            begin.invoke(rx);
+            check((Boolean)offer.invoke(rx,second),"native later offer");
+            check((Boolean)append.invoke(rx,"synthetic\t123"),"native bounded append");
+            Object completed=end.invoke(rx);
+            check((Boolean)receiver.getMethod("getLastUsedNative").invoke(rx),"actual native receiver used");
+            check(completed.getClass().getMethod("getHash").invoke(completed).equals(first),"receiving hash remains bound");
+            check(completed.getClass().getMethod("getData").invoke(completed).equals("synthetic\t123"),"received data preserved");
+            check(!(Boolean)offer.invoke(rx,"x".repeat(64)),"native invalid hash");
+            begin.invoke(rx);
+            check(!(Boolean)append.invoke(rx,"x".repeat(8_000_001)),"native overflow rejected");
+            completed=end.invoke(rx);
+            check(completed.getClass().getMethod("getData").invoke(completed)==null,"overflow data discarded");
+            Class<?> deadline=Class.forName(TARGET+".RemoteRingDeadline",true,loader);
+            Object ring=deadline.getConstructor(long.class,boolean.class,boolean.class).newInstance(0L,true,true);
+            var confirm=deadline.getMethod("confirmQuery",Long.class,long.class,long.class);
+            var expired=deadline.getMethod("expired",long.class);
+            check(!(Boolean)confirm.invoke(ring,2L,1L,1000L),"unrelated ACK rejected");
+            check((Boolean)confirm.invoke(ring,1L,1L,1000L),"correlated ACK extends");
+            check(!(Boolean)expired.invoke(ring,3999L),"within confirmed deadline");
+            check((Boolean)expired.invoke(ring,4000L),"deadline expires");
+            check((Boolean)deadline.getMethod("getLastUsedNative").invoke(ring),"native ring deadline used");
+            Class<?> recovery=Class.forName(TARGET+".SimCallRecoveryGuard",true,loader);
+            Object guard=recovery.getConstructor(boolean.class).newInstance(true);
+            recovery.getMethod("onDisconnect").invoke(guard);
+            var track=recovery.getMethod("shouldTrack",String.class);
+            check(!(Boolean)track.invoke(guard,"OFFHOOK"),"stale call after disconnect suppressed");
+            check(!(Boolean)track.invoke(guard,"IDLE"),"first idle ends suppression without tracking");
+            check((Boolean)track.invoke(guard,"RINGING"),"next call may be tracked");
+            Log.i("N2K02-NativeSmoke","Verified production Rust contact receive and ring/reconnect state");
             // The new updater depends on regular NetworkCore. Exercise the actual
             // target classloader's native planner rather than a Kotlin fallback.
             Class<?> core=Class.forName("dev.n2k02.networkcore.RustCore",true,loader);

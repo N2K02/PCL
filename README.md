@@ -138,3 +138,16 @@ uses the unchanged Kotlin serializer. No contact data is retained by native
 code. Synthetic 30k-contact host trial measured median assembly wall/CPU
 around 2.29/2.29 ms before vs 1.54/1.54 ms after and Java allocations
 7.93→5.53 MB; not a physical Bluetooth throughput or battery claim.
+
+### Rust contact receive and call-session safeguards
+The native domain core now decides contact receive lifecycle/length limits and
+validates the exact hash format, local ring deadlines/correlated heartbeat
+extensions, and disconnect suppression. Kotlin retains socket/lease identity,
+actual hash and SHA-256 verification, address-book atomic storage, Android
+telephony permissions, real commands and Bluetooth. No contact contents cross
+the state-reducer JNI boundary. Synthetic parity tests and actual signed target
+instrumentation exercise stale heartbeat, oversized receive and reconnection
+states. Unused Compose preview tooling declarations removed, with runtime UI
+libraries retained. Equivalent 10,000 synthetic receive/ring sessions measured
+managed→native median wall 3.89→1.84ms, CPU 3.88→1.84ms and JVM allocated bytes
+13.93→3.61MB; not a real call latency or device battery claim.
