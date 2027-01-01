@@ -36,3 +36,5 @@ grep -F 'Native kernel loaded and validated' "$dir/native-marker.txt"
 grep -F 'Verified transitive NetworkCore native planner' "$dir/native-marker.txt"
 grep -F 'Verified native contact snapshot framing' "$dir/native-marker.txt"
 grep -F 'Verified production Rust dial search' "$dir/native-marker.txt"
+
+grep -F 'Verified native updater metadata scanner' "$dir/native-marker.txt"

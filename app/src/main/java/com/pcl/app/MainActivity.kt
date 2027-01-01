@@ -55,6 +55,11 @@ import dev.n2k02.theme.N2K02DashboardStatusChip
 import dev.n2k02.theme.N2K02DashboardTone
 import dev.n2k02.theme.N2K02DashboardMetricGrid
 import dev.n2k02.theme.N2K02DashboardMetricItem
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsDivider
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.runtime.*
@@ -316,6 +321,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(remote) { if (!remote && screen == MainTab.CALLS) screen = MainTab.HOME }
 
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
                     title = {
@@ -399,10 +405,10 @@ class MainActivity : ComponentActivity() {
             } else Column(
                 Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
                     .padding(
-                        horizontal = if (screen == MainTab.SETTINGS && !showingPermissions) 12.dp else 18.dp,
-                        vertical = if (screen == MainTab.SETTINGS && !showingPermissions) 8.dp else 12.dp,
+                        horizontal = if (screen == MainTab.SETTINGS) 12.dp else 18.dp,
+                        vertical = if (screen == MainTab.SETTINGS) 8.dp else 12.dp,
                     ),
-                verticalArrangement = Arrangement.spacedBy(if (screen == MainTab.SETTINGS && !showingPermissions) 4.dp else 14.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 if (screen == MainTab.HOME && setupReady) N2K02DashboardPanel(Modifier.fillMaxWidth()) {
                     val state = if (running) service?.connectionState ?: "Starting" else "Ready to connect"
@@ -521,75 +527,76 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (screen == MainTab.SETTINGS && !showingPermissions) {
-                    Text(
-                        "Manage your connection",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
-                    )
-                    ListItem(
-                        headlineContent = { Text("Permissions") },
-                        supportingContent = { Text("Device role, required access, notification sync and setup") },
-                        leadingContent = { Icon(Icons.Default.CheckCircle, null) },
-                        modifier = Modifier.clickable { showingPermissions = true },
-                    )
-                    if (remote) {
-                        ListItem(
-                            headlineContent = { Text("Calls") },
-                            supportingContent = { Text("Keypad, recents and synced contacts") },
-                            leadingContent = { Icon(Icons.Default.Call, null) },
-                            trailingContent = { if (unseenMissed > 0) Badge { Text("$unseenMissed") } },
-                            modifier = Modifier.clickable { if (setupReady) screen = MainTab.CALLS },
+                    N2K02SettingsGroup(title = "Manage your connection") {
+                        N2K02SettingsRow(
+                            title = "Permissions",
+                            subtitle = "Device role, required access, notification sync and setup",
+                            icon = Icons.Default.CheckCircle,
+                            onClick = { showingPermissions = true },
+                        )
+                        N2K02SettingsDivider()
+                        if (remote) {
+                            N2K02SettingsRow(
+                                title = "Calls",
+                                subtitle = "Keypad, recents and synced contacts",
+                                icon = Icons.Default.Call,
+                                enabled = setupReady,
+                                onClick = { if (setupReady) screen = MainTab.CALLS },
+                                trailing = { if (unseenMissed > 0) Badge { Text("$unseenMissed") } },
+                            )
+                        } else {
+                            val callLogGranted = granted(Manifest.permission.READ_CALL_LOG)
+                            N2K02SettingsRow(
+                                title = "Call history (optional)",
+                                subtitle = if (callLogGranted) "Verified SIM call history enrichment enabled" else
+                                    "Optional SIM metadata: restricted READ_CALL_LOG requires installer allowlisting; normal calls work without it",
+                                icon = Icons.Default.History,
+                                onClick = if (callLogGranted) null else {
+                                    { requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG), 91) }
+                                },
+                            )
+                        }
+                        if (Build.VERSION.SDK_INT >= 34 &&
+                            !getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()) {
+                            N2K02SettingsDivider()
+                            N2K02SettingsRow(
+                                title = "Incoming call pop-ups",
+                                subtitle = "Enable full-screen alerts for calls while the Remote is locked",
+                                icon = Icons.Default.Call,
+                                onClick = {
+                                    runCatching {
+                                        startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                            android.net.Uri.parse("package:$packageName")))
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    N2K02SettingsGroup(title = "App information") {
+                        N2K02SettingsRow(
+                            title = "About & updates",
+                            subtitle = if (updateStatus.hasPendingUpdate()) "A new update is available" else "App version and update checks",
+                            icon = Icons.Default.Download,
+                            onClick = { screen = MainTab.UPDATE },
+                            trailing = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
                         )
                     }
-                    if (!remote) ListItem(
-                        headlineContent = { Text("Call history (optional)") },
-                        supportingContent = { Text(if (granted(Manifest.permission.READ_CALL_LOG))
-                            "Verified SIM call history enrichment enabled" else
-                            "Optional SIM metadata: restricted READ_CALL_LOG requires installer allowlisting; normal calls work without it") },
-                        leadingContent = { Icon(Icons.Default.History, null) },
-                        modifier = Modifier.clickable {
-                            if (!granted(Manifest.permission.READ_CALL_LOG))
-                                requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG), 91)
-                        },
-                    )
-                    if (Build.VERSION.SDK_INT >= 34 &&
-                        !getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()) {
-                        ListItem(
-                            headlineContent = { Text("Incoming call pop-ups") },
-                            supportingContent = { Text("Enable full-screen alerts for calls while the Remote is locked") },
-                            leadingContent = { Icon(Icons.Default.Call, null) },
-                            modifier = Modifier.clickable {
-                                runCatching {
-                                    startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                                        android.net.Uri.parse("package:$packageName")))
-                                }
-                            },
-                        )
-                    }
-                    
-                    HorizontalDivider()
-                    ListItem(
-                        headlineContent = { Text("About & updates") },
-                        supportingContent = { Text(if (updateStatus.hasPendingUpdate()) "A new update is available" else "App version and update checks") },
-                        leadingContent = { Icon(Icons.Default.Download, null) },
-                        trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
-                        modifier = Modifier.clickable { screen = MainTab.UPDATE },
-                    )
                 }
                 if (screen == MainTab.SETTINGS && showingPermissions) {
-                    Text("Device role & permissions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Choose a role and grant every required permission. Home unlocks when setup is complete.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        RoleChoiceCard("Gateway", "SIM phone and call controller", Icons.Default.Radio, roleSelected && role == LinkService.ROLE_GATEWAY, Modifier.weight(1f)) {
+                    Text("Choose a role and grant every required permission. Home unlocks when setup is complete.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    N2K02SettingsGroup(title = "Phone role") {
+                        RoleChoiceRow("Gateway", "SIM phone and call controller", Icons.Default.Radio,
+                            roleSelected && role == LinkService.ROLE_GATEWAY, enabled = !running) {
                             if (!running) { role = LinkService.ROLE_GATEWAY; roleSelected = true; prefs.edit().putString(Prefs.ROLE, role).apply(); refresh() }
                         }
-                        RoleChoiceCard("Remote", "Companion phone over Bluetooth", Icons.Default.Smartphone, roleSelected && role == LinkService.ROLE_REMOTE, Modifier.weight(1f)) {
+                        N2K02SettingsDivider()
+                        RoleChoiceRow("Remote", "Companion phone over Bluetooth", Icons.Default.Smartphone,
+                            roleSelected && role == LinkService.ROLE_REMOTE, enabled = !running) {
                             if (!running) { role = LinkService.ROLE_REMOTE; roleSelected = true; prefs.edit().putString(Prefs.ROLE, role).apply(); refresh() }
                         }
                     }
                 }
-
 
                 if (screen == MainTab.HOME && setupReady && running) {
                     SectionCard(title = "Phone call", subtitle = if (remote) "Gateway SIM call status and controls" else "This phone’s SIM call status and controls", icon = Icons.Default.Call) {
@@ -670,39 +677,57 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 if (screen == MainTab.SETTINGS && showingPermissions) {
-                    SectionCard(title = "Permissions", subtitle = if (roleSelected) "Required access for the selected phone role." else "Select a role above to see its setup checklist.") {
-                        if (roleSelected && role == LinkService.ROLE_GATEWAY) {
-                            if (Build.VERSION.SDK_INT >= 33) PermissionSetupRow("Notifications", "Show the ongoing PCL status", granted(Manifest.permission.POST_NOTIFICATIONS)) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) }
-                            PermissionSetupRow("Phone state", "Detect incoming and active SIM calls", granted(Manifest.permission.READ_PHONE_STATE)) { requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), 1) }
-                            PermissionSetupRow("Answer calls", "Allow call answering requests", granted(Manifest.permission.ANSWER_PHONE_CALLS)) { requestPermissions(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS), 1) }
-                            PermissionSetupRow("Place calls", "Place calls through the gateway SIM", granted(Manifest.permission.CALL_PHONE)) { requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), 1) }
-                            PermissionSetupRow("Contacts (for sync)", "Send Gateway contacts to the Remote and resolve caller names", granted(Manifest.permission.READ_CONTACTS)) { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 1) }
-                            if (Build.VERSION.SDK_INT >= 31) PermissionSetupRow("Bluetooth connection", "Connect to the paired remote phone", granted(Manifest.permission.BLUETOOTH_CONNECT)) { requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1) }
-                        } else if (roleSelected) {
-                            PermissionSetupRow("Local contacts (optional)", "Include this phone's contacts in Remote search", granted(Manifest.permission.READ_CONTACTS)) { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 1) }
-                            if (Build.VERSION.SDK_INT >= 31) PermissionSetupRow("Bluetooth connection", "Find and connect to the paired gateway phone", granted(Manifest.permission.BLUETOOTH_CONNECT)) { requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1) }
-                            if (Build.VERSION.SDK_INT >= 33) PermissionSetupRow("Notifications", "Show the ongoing PCL status", granted(Manifest.permission.POST_NOTIFICATIONS)) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) }
-                        } else {
-                            Text("Choose Gateway or Remote above to load the matching permission checklist.")
-                        }
-
-                    }
-                    if (roleSelected) {
-                        Card() {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(if (setupReady) "Setup complete" else "Setup incomplete", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(if (setupReady) "All required permissions are granted. Home is enabled." else "Use Set up beside each item that needs attention. Home remains disabled until required permissions are ready.", style = MaterialTheme.typography.bodyMedium)
-                                if (setupReady) Button(onClick = { screen = MainTab.HOME }, modifier = Modifier.fillMaxWidth()) { Text("Open Home") }
+                    N2K02SettingsGroup(title = "Required access") {
+                        val access = buildList {
+                            if (roleSelected && role == LinkService.ROLE_GATEWAY) {
+                                if (Build.VERSION.SDK_INT >= 33) add(Triple("Notifications", "Show the ongoing PCL status", Manifest.permission.POST_NOTIFICATIONS))
+                                add(Triple("Phone state", "Detect incoming and active SIM calls", Manifest.permission.READ_PHONE_STATE))
+                                add(Triple("Answer calls", "Allow call answering requests", Manifest.permission.ANSWER_PHONE_CALLS))
+                                add(Triple("Place calls", "Place calls through the gateway SIM", Manifest.permission.CALL_PHONE))
+                                add(Triple("Contacts (for sync)", "Send Gateway contacts to the Remote and resolve caller names", Manifest.permission.READ_CONTACTS))
+                                if (Build.VERSION.SDK_INT >= 31) add(Triple("Bluetooth connection", "Connect to the paired remote phone", Manifest.permission.BLUETOOTH_CONNECT))
+                            } else if (roleSelected) {
+                                add(Triple("Local contacts (optional)", "Include this phone's contacts in Remote search", Manifest.permission.READ_CONTACTS))
+                                if (Build.VERSION.SDK_INT >= 31) add(Triple("Bluetooth connection", "Find and connect to the paired gateway phone", Manifest.permission.BLUETOOTH_CONNECT))
+                                if (Build.VERSION.SDK_INT >= 33) add(Triple("Notifications", "Show the ongoing PCL status", Manifest.permission.POST_NOTIFICATIONS))
                             }
                         }
-                        HorizontalDivider()
-                        Text("Privacy", style = MaterialTheme.typography.titleMedium)
-                        Text("PCL uses permissions for the selected phone role. Grant only the access needed for the features you want to use.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedButton(onClick = { roleSelected = false; prefs.edit().remove(Prefs.ROLE).apply(); screen = MainTab.SETTINGS; refresh() },
-                            enabled = !running, modifier = Modifier.fillMaxWidth()) { Text(if (running) "Stop the link before resetting the role" else "Reset device role") }
+                        if (access.isEmpty()) {
+                            N2K02SettingsRow(title = "Choose a role", subtitle = "Choose Gateway or Remote above to load the matching permission checklist.",
+                                icon = Icons.Default.Smartphone)
+                        } else access.forEachIndexed { index, (title, description, permission) ->
+                            if (index > 0) N2K02SettingsDivider()
+                            PermissionSetupRow(title, description, granted(permission)) {
+                                requestPermissions(arrayOf(permission), 1)
+                            }
+                        }
                     }
-                    
-                    Text("PCL • Material 3 Expressive", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    if (roleSelected) {
+                        N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
+                            N2K02DashboardSectionHeader(
+                                title = if (setupReady) "Setup complete" else "Setup incomplete",
+                                subtitle = if (setupReady) "All required permissions are granted. Home is enabled." else
+                                    "Use Allow beside each item that needs attention. Home remains disabled until required permissions are ready.",
+                                icon = Icons.Default.CheckCircle,
+                                tone = if (setupReady) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN,
+                                compact = true,
+                            )
+                            if (setupReady) Button(onClick = { screen = MainTab.HOME },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open Home") }
+                        }
+                        N2K02SettingsGroup(title = "Privacy") {
+                            N2K02SettingsRow(title = "Permission use",
+                                subtitle = "PCL uses permissions for the selected phone role. Grant only the access needed for the features you want to use.",
+                                icon = Icons.Default.CheckCircle)
+                            N2K02SettingsDivider()
+                            N2K02SettingsRow(
+                                title = if (running) "Stop the link before resetting the role" else "Reset device role",
+                                icon = Icons.Default.Sync,
+                                enabled = !running,
+                                onClick = { roleSelected = false; prefs.edit().remove(Prefs.ROLE).apply(); screen = MainTab.SETTINGS; refresh() },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -710,29 +735,30 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun RoleChoiceCard(title: String, description: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = modifier, colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(description, style = MaterialTheme.typography.bodySmall)
-            if (selected) Text("Selected", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        }
-    }
+private fun RoleChoiceRow(title: String, description: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
+    chosen: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    N2K02SettingsRow(
+        title = title, subtitle = description, icon = icon,
+        modifier = Modifier.semantics { selected = chosen },
+        enabled = enabled, onClick = onClick, showChevron = false,
+        trailing = { if (chosen) N2K02DashboardStatusChip("Selected", N2K02DashboardTone.GOOD, compact = true) },
+    )
 }
 
 @Composable
-private fun PermissionSetupRow(title: String, description: String, ready: Boolean, actionLabel: String? = null, action: () -> Unit) {
-    Card {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (ready) "Granted" else "Not granted", style = MaterialTheme.typography.labelMedium, color = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-            }
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = action, enabled = actionLabel != null || !ready) { Text(actionLabel ?: if (ready) "Granted" else "Allow") }
-        }
+private fun PermissionSetupRow(title: String, description: String, ready: Boolean, action: () -> Unit) {
+    N2K02SettingsRow(
+        title = title, subtitle = description,
+        icon = Icons.Default.CheckCircle, showChevron = false,
+        trailing = {
+            N2K02DashboardStatusChip(if (ready) "Granted" else "Not granted",
+                if (ready) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN, compact = true)
+        },
+    )
+    // Permission launch is a separate explicit action, never an implicit row tap.
+    if (!ready) Row(Modifier.fillMaxWidth().padding(end = 16.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.End) {
+        Button(onClick = action, modifier = Modifier.heightIn(min = 48.dp)) { Text("Allow") }
     }
 }
 

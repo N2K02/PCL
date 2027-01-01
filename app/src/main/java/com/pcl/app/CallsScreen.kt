@@ -146,7 +146,7 @@ private enum class CallsSection(val label: String, val icon: ImageVector) {
 }
 
 /** Green that reads as "call" in both light and dark themes. */
-private val CallGreen = Color(0xFF1E8E3E)
+internal val CallGreen = Color(0xFF0B7139)
 
 /**
  * Remote: the Calls tab. A dial keypad with smart search (type 5-6-2 to find "Joan"),
@@ -856,7 +856,7 @@ private fun PersonRow(
                 }
             }
             IconButton(onClick = { actions.simCall(number, name) }, enabled = canCall) {
-                Icon(Icons.Default.Call, contentDescription = "Call $title through the Gateway SIM", tint = if (canCall) CallGreen else MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Default.Call, contentDescription = "Call $title through the Gateway SIM", tint = if (canCall) N2K02DashboardTone.GOOD.uiAccent else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         AnimatedVisibility(expanded) {

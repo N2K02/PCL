@@ -192,6 +192,9 @@ jobs:
           else
             ./gradlew --no-daemon testDebugUnitTest assembleRelease -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX"
           fi
+          python3 -m unittest discover -s native -p test_verify_apk.py
+          python3 native/verify-apk.py app/build/outputs/apk/release/app-release.apk
+          python3 native/verify-apk.py "app/build/outputs/apk/$OUTPUT"
           cp "app/build/outputs/apk/$OUTPUT" "${APK_NAME:-$APP-$VERSION}.apk"
 
       - name: Publish APK release

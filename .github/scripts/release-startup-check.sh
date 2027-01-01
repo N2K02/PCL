@@ -59,8 +59,11 @@ for role in gateway remote; do
     reliability screen "$PKG" "$OUT" "calls-$role"
   fi
   reliability tap "$PKG" Settings
-  reliability screen "$PKG" "$OUT" "settings-$role"
-  if [ "$role" = gateway ]; then reliability appearance "$PKG" "$OUT" settings-dark-large Settings; fi
+  reliability screen "$PKG" "$OUT" "settings-$role" Settings "Manage your connection" Permissions
+  reliability tap "$PKG" Permissions
+  reliability screen "$PKG" "$OUT" "permissions-$role" Permissions "Phone role" Gateway Remote
+  reliability tap "$PKG" Settings
+  if [ "$role" = gateway ]; then reliability appearance "$PKG" "$OUT" settings-dark-large Settings "Manage your connection" Permissions; fi
   reliability tap "$PKG" Quit
   reliability quiet "$PKG" "$OUT" "quit-$role"
   if adb logcat -d -b crash | grep "$PKG" >/dev/null; then fail "Quit crashed as $role"; fi
