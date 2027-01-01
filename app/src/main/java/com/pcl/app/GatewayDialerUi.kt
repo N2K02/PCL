@@ -78,6 +78,10 @@ class GatewayDialActivity:ComponentActivity(){
 @Suppress("DEPRECATION")
 class GatewayInCallActivity:ComponentActivity(){
     override fun onResume(){super.onResume();LiveVoiceVisibility.gateway=true;Hub.notifyUi()}
+    override fun onWindowFocusChanged(hasFocus:Boolean){
+        super.onWindowFocusChanged(hasFocus)
+        Hub.service?.liveVoice?.validate()
+    }
     override fun onPause(){LiveVoiceVisibility.gateway=false;Hub.service?.liveVoice?.validate();super.onPause()}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
@@ -122,7 +126,7 @@ class GatewayInCallActivity:ComponentActivity(){
                 }
                 val access by GatewayAudioAccess.status.collectAsState()
                 val voice = Hub.service?.liveVoice
-                if (voice != null && calls.size == 1 && calls[0].state == 1) {
+                if (voice != null && calls.size == 1 && calls[0].state == 1 && LiveVoicePolicy.unlocked(this@GatewayInCallActivity)) {
                     val voiceStatus by voice.status.collectAsState()
                     Text("Live call audio · experimental",style=MaterialTheme.typography.titleMedium)
                     Text(access,style=MaterialTheme.typography.bodySmall)

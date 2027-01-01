@@ -32,6 +32,7 @@ internal object GatewayAudioAccess {
     }
 
     fun authorize(context: Context) {
+        if (!LiveVoicePolicy.unlocked(context)) { status.value = "Unlock the phone to authorize cellular audio"; return }
         if (Build.VERSION.SDK_INT < 33) { status.value = "Requires Android 13 or newer"; return }
         try {
             if (!Shizuku.pingBinder() || Shizuku.getUid() != 2000 || Shizuku.getVersion() < 13) {

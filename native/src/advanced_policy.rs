@@ -26,6 +26,9 @@ pub extern "C" fn advanced_policy(op:i32,state:i32,caps:i32,eligible:i32,argumen
   0=>mask,
   1 if matches!(argument,1|2|4|8|16|32|64)=>((mask&argument)!=0)as i32,
   2=>((48..=57).contains(&argument)||argument==42||argument==35)as i32,
+  // Voice graph: state, complete call count, SIM/role eligibility,
+  // and a verified non-conference top-level identity (argument).
+  3=>(state==1&&caps==1&&eligible==1&&argument==1)as i32,
   _=>0
  }
 }
@@ -43,6 +46,12 @@ pub extern "C" fn advanced_policy(op:i32,state:i32,caps:i32,eligible:i32,argumen
    assert_eq!(m&32!=0,state!=0);
    assert_eq!(m&64!=0,state==3);
   }}
+ }
+ #[test]fn voice_graph_requires_exactly_one_eligible_non_conference_active_call(){
+  for state in 0..=5 {for count in 0..=9 {for eligible in -1..=2 {for topology in -1..=2 {
+   assert_eq!(advanced_policy(3,state,count,eligible,topology),
+    (state==1&&count==1&&eligible==1&&topology==1)as i32);
+  }}}}
  }
  #[test]fn invalid_and_digits(){
   assert_eq!(actions(9,31,1),0);assert_eq!(actions(1,32,1),0);

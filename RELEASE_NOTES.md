@@ -1,9 +1,7 @@
 ## Experimental
-- Added: Optional authenticated Rust Noise encryption over Bluetooth using an explicitly shared pairing key.
-- Added: Secure pairing controls and authenticated connection status on Home.
-- Improved: Call and contact information is sent only after the peer confirms a compatible protocol.
-- Added: Local microphone and output tests using the Rust DSP and Opus codec; ordinary call control needs no microphone permission.
-- Added: Optional Gateway phone app authorization enables per-call hold, resume, swap, conference and DTMF over secure Bluetooth.
+- Improved: Remote cellular audio requires one verified active non-conference call, including all unfiltered Telecom call states.
+- Fixed: Call audio consent and active sessions are tied to the exact call snapshot revision; changes revoke consent.
+- Improved: Privileged cellular audio authorization is blocked while the phone is locked.
 
 ## Stable
 - Improved: Contact synchronization, bounded command scheduling and connection testing between Gateway and Remote.

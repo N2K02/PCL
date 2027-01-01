@@ -46,6 +46,9 @@ internal class GatewayInCallService : InCallService() {
             private set
         val local=MutableStateFlow<List<LocalCall>>(emptyList())
         val audio=MutableStateFlow<CallAudioState?>(null)
+        // Published before the snapshot. Zero is never eligible for remote PCM.
+        @Volatile var voiceCallId=0L
+            private set
         @Volatile var snapshot=AdvancedSnapshot(1,emptyList())
             private set
         fun isDefault(context:Context):Boolean=runCatching{
@@ -57,6 +60,7 @@ internal class GatewayInCallService : InCallService() {
     override fun onCreate(){
         super.onCreate()
         instance=this
+        voiceCallId=0L
         snapshot=AdvancedSnapshot(revisions.incrementAndGet(),emptyList())
         nm.createNotificationChannel(NotificationChannel(CHANNEL_RING,"Local incoming calls",NotificationManager.IMPORTANCE_HIGH).apply{setSound(null,null)})
         nm.createNotificationChannel(NotificationChannel(CHANNEL_CALL,"Local ongoing calls",NotificationManager.IMPORTANCE_LOW))
@@ -147,7 +151,17 @@ internal class GatewayInCallService : InCallService() {
         // too many calls, do not offer remote operations for an ambiguous graph.
         val remote=if(ordered.size<=8&&ordered.all{simEligible(it.key)}&&isDefault(this))
             ordered.map{(c,e)->AdvancedCall(e.id,state(c),remoteMask(c))} else emptyList()
-        if(remote!=previous){
+        // Do not infer PCM eligibility from the filtered remote list. Include
+        // unknown/transitional calls, conference children and actual Telecom list.
+        val single=entries.keys.singleOrNull()
+        val voiceId=if(single!=null && LiveVoicePolicy.graphEligible(
+            state(single),entries.size,isDefault(this)&&simEligible(single),
+            calls.size==1&&calls.singleOrNull()===single&&single.parent==null&&single.children.isEmpty()&&
+                !single.details.hasProperty(Call.Details.PROPERTY_CONFERENCE)
+        )) entries[single]?.id?:0L else 0L
+        val voiceChanged=voiceCallId!=voiceId
+        voiceCallId=voiceId
+        if(remote!=previous||voiceChanged){
             previous=remote
             snapshot=AdvancedSnapshot(revisions.incrementAndGet(),remote)
             Hub.service?.publishAdvancedCalls()
@@ -245,7 +259,7 @@ internal class GatewayInCallService : InCallService() {
         stopDtmf();finishPending("Telecom disconnected")
         entries.forEach{(call,e)->call.unregisterCallback(e.callback)};entries.clear()
         if(instance===this){
-            instance=null;local.value=emptyList();audio.value=null
+            instance=null;voiceCallId=0L;local.value=emptyList();audio.value=null
             snapshot=AdvancedSnapshot(revisions.incrementAndGet(),emptyList())
             Hub.service?.publishAdvancedCalls()
         }
