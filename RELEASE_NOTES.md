@@ -1,10 +1,10 @@
 ## Experimental
-- Changed: Call authorization decisions use the native Rust engine when available.
-- Changed: Remote call ownership and acknowledgement timing use the same native policy.
-- Changed: Call waiting and ambiguous-call safeguards use native state decisions with the existing fallback.
+- Added: Test connection on Home reports a correlated round trip to the paired phone.
+- Improved: Contact sync yields sooner when call commands are waiting.
+- Improved: Rust reconnect timing and bounded outgoing command queue.
 
 ## Stable
-- Improved: Contact synchronization and bounded contact-file processing between Gateway and Remote.
+- Improved: Contact synchronization, bounded command scheduling and connection testing between Gateway and Remote.
 - Changed: Ring timeout and reconnection safeguards now use bounded native state decisions.
 - Improved: Dialpad contact suggestions and local call prediction using the native Rust core.
 - Changed: Modern connection dashboard, grouped settings and near-black charcoal dark mode.

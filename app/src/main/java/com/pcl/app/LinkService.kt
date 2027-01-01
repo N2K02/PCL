@@ -547,7 +547,8 @@ class LinkService : Service() {
     @Volatile private var serverSocket: BluetoothServerSocket? = null
     @Volatile private var writer: FrameWriter? = null
     private var worker: Thread? = null
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(128))
+    private val linkPolicy = LinkPolicy()
     // Contacts and telecom providers can block for seconds on some OEMs. Do not
     // query them on the Bluetooth reader or the phone-state broadcast thread.
     private val contactsExecutor = Executors.newSingleThreadExecutor()
@@ -861,6 +862,34 @@ class LinkService : Service() {
         }
     }
 
+    /** Explicit link round trip; it is not a test of cellular audio quality. */
+    fun canTestLink(): Boolean {
+        val w = writer ?: return false
+        return connected && helloReceived && peerProtocol == Protocol.VERSION &&
+            w.peerSupportsLinkProbe && !w.linkHealth.testing()
+    }
+
+    fun linkTestStatus(): String {
+        val w = writer
+        return when {
+            !connected || w == null -> "Not connected"
+            !helloReceived -> "Waiting for peer"
+            !w.peerSupportsLinkProbe -> "Update both phones to test the link"
+            else -> w.linkHealth.description()
+        }
+    }
+
+    fun testLink() {
+        val w = writer ?: return
+        if (!canTestLink() || writer !== w) return
+        val id = w.linkHealth.begin(SystemClock.elapsedRealtime()) ?: return
+        sendFor(w, "LINK_PING", id.toString())
+        trafficHandler.postDelayed({
+            if (writer === w && w.linkHealth.expire(id, SystemClock.elapsedRealtime())) Hub.notifyUi()
+        }, 5_000L)
+        Hub.notifyUi()
+    }
+
     /** Ask the Gateway to refresh the Remote's offline contact cache. */
     fun syncContacts() {
         if (role == ROLE_GATEWAY) {
@@ -1012,8 +1041,7 @@ class LinkService : Service() {
                 else "Disconnected – retrying in ${waitMs / 1000}s…")
             try {
                 // Bluetooth coming back, or the other phone in reach, ends the wait at once.
-                retryDelayMs = if (retryWait.await(waitMs)) 3_000L
-                    else (retryDelayMs * 2).coerceAtMost(30_000L)
+                retryDelayMs = linkPolicy.nextDelay(retryDelayMs, retryWait.await(waitMs))
             } catch (e: InterruptedException) {
                 break
             }
@@ -1113,7 +1141,7 @@ class LinkService : Service() {
             // protects process recreation where no disconnect callback ran.
             if (role == ROLE_REMOTE) CallHistory.onLinkLost()
             send("HELLO", role, Protocol.VERSION.toString(), appVersion,
-                Protocol.CALL_STATE_REFRESH, Protocol.CALL_STATE_REFRESH_ID)
+                Protocol.CALL_STATE_REFRESH, Protocol.CALL_STATE_REFRESH_ID, Protocol.LINK_PROBE)
             if (role == ROLE_GATEWAY) {
                 sendCallState()
                 sendContactsFingerprint()
@@ -1306,6 +1334,7 @@ class LinkService : Service() {
             Hub.log("Not connected – command not sent")
             return
         }
+        val sessionSocket = socket
         val msg = parts.joinToString("|") { it.replace('|', '/') }
         val payload = WireFrame.encode(msg)
         if (payload == null) {
@@ -1325,7 +1354,13 @@ class LinkService : Service() {
                     if (writer === w) closeSocket()
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: RejectedExecutionException) {
+            // Never silently drop a call command or write to the replacement socket.
+            // A saturated queue means this session cannot deliver ordered commands.
+            if (running && writer === w && socket === sessionSocket) {
+                Hub.log("Link write queue full; reconnecting")
+                runCatching { sessionSocket?.close() }
+            }
         }
     }
 
@@ -1364,10 +1399,22 @@ class LinkService : Service() {
                     Hub.log("Incompatible protocol; call commands disabled until both phones update")
                     return
                 }
+                sessionWriter.peerSupportsLinkProbe = p.getOrNull(6) == Protocol.LINK_PROBE
                 if (role == ROLE_GATEWAY) {
                     sendPendingSimEnrichment()
                     gatewayAudioStatus()
                 }
+            }
+            "LINK_PING" -> {
+                if (!sessionWriter.peerSupportsLinkProbe || p.size != 2) return
+                val id = arg1.toLongOrNull() ?: return
+                if (sessionWriter.linkHealth.allowReply(id, SystemClock.elapsedRealtime()))
+                    sendFor(sessionWriter, "LINK_PONG", id.toString())
+            }
+            "LINK_PONG" -> {
+                if (!sessionWriter.peerSupportsLinkProbe || p.size != 2) return
+                val id = arg1.toLongOrNull() ?: return
+                if (sessionWriter.linkHealth.complete(id, SystemClock.elapsedRealtime())) Hub.notifyUi()
             }
             // gateway -> remote
             "CALL" -> {
@@ -2508,7 +2555,7 @@ class LinkService : Service() {
                             return
                         }
                         try {
-                            cursor.writeBatch { frame -> txTotal.addAndGet(w.writeCmd(frame)) }
+                            cursor.writeBatch(linkPolicy.batchSize(io.queue.size)) { frame -> txTotal.addAndGet(w.writeCmd(frame)) }
                             if (cursor.hasNext()) io.execute(this)
                             else {
                                 w.contactSendGate.finish(lease)
@@ -2522,7 +2569,10 @@ class LinkService : Service() {
                     }
                 }
                 try { io.execute(sender) }
-                catch (_: RejectedExecutionException) { w.contactSendGate.finish(lease) /* Quitting. */ }
+                catch (_: RejectedExecutionException) {
+                    w.contactSendGate.finish(lease)
+                    sendFor(w, "CONTACTS_RESULT", "FAILED", "Link busy; retry contact sync")
+                }
             }
         } catch (_: RejectedExecutionException) { w.contactSendGate.finish(lease) /* Quitting. */ }
     }

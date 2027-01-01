@@ -275,7 +275,7 @@ internal class ContactReceiveSnapshot(private val nativeEnabled: Boolean = true)
 internal class ContactFrameCursor(frames: List<ByteArray>) {
     private val iterator = frames.iterator()
     fun hasNext(): Boolean = iterator.hasNext()
-    fun writeBatch(write: (ByteArray) -> Unit) {
-        repeat(2) { if (iterator.hasNext()) write(iterator.next()) }
+    fun writeBatch(maxFrames: Int = 2, write: (ByteArray) -> Unit) {
+        repeat(maxFrames.coerceIn(1, 2)) { if (iterator.hasNext()) write(iterator.next()) }
     }
 }

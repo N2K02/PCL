@@ -39,6 +39,8 @@ internal class FrameReader(private val input: DataInputStream) {
 
 class FrameWriter(stream: OutputStream) {
     // Scope contact transfer ownership to the lifetime of this exact socket.
+    @Volatile internal var peerSupportsLinkProbe = false
+    internal val linkHealth = LinkHealth()
     internal val contactSendGate = ContactTransferGate()
     internal val contactRequestGate = ContactTransferGate()
     private val out = DataOutputStream(BufferedOutputStream(stream, 8192))

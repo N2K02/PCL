@@ -110,3 +110,8 @@ extern int32_t call_policy_decide(int32_t,int32_t,int32_t,int32_t,int64_t,int64_
 JNIEXPORT jint JNICALL Java_com_pcl_app_NativeApp_callPolicy(JNIEnv *env,jclass cls,jint op,jint a,jint b,jint flags,jlong start,jlong now,jlong window){
  (void)env;(void)cls;return call_policy_decide(op,a,b,flags,start,now,window);
 }
+
+extern int64_t link_policy(int32_t,int64_t,int64_t,int64_t,int64_t);
+JNIEXPORT jlong JNICALL Java_com_pcl_app_NativeApp_linkPolicy(JNIEnv *env,jclass cls,jint op,jlong a,jlong b,jlong c,jlong d){
+ (void)env;(void)cls;return link_policy(op,a,b,c,d);
+}

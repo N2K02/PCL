@@ -133,6 +133,12 @@ public final class NativeProbe extends Instrumentation {
         }
     }
     private static void verify(Class<?> bridge) throws Exception {
+        var link=bridge.getMethod("linkPolicy",int.class,long.class,long.class,long.class,long.class);
+        check(((Long)link.invoke(null,0,24000L,0L,0L,0L))==30000L,"native bounded reconnect");
+        check(((Long)link.invoke(null,1,7L,7L,100L,125L))==25L,"native correlated round trip");
+        check(((Long)link.invoke(null,1,7L,8L,100L,125L))==-1L,"native stale link probe");
+        check(((Long)link.invoke(null,2,1L,0L,0L,0L))==1L,"native contact batch yields");
+        Log.i("N2K02-NativeSmoke","Verified Rust link scheduling and round trip policy");
         var policy=bridge.getMethod("callPolicy",int.class,int.class,int.class,int.class,long.class,long.class,long.class);
         check(((Integer)policy.invoke(null,0,1,1,0,0L,0L,0L))==1,"native ringing answer");
         check(((Integer)policy.invoke(null,0,1,2,0,0L,0L,0L))==0,"native stale answer");

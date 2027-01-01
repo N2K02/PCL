@@ -523,6 +523,15 @@ class MainActivity : ComponentActivity() {
                                 N2K02DashboardMetricItem("Download", formatTrafficRate(traffic.downloadBytesPerSecond), Icons.Default.Download),
                                 N2K02DashboardMetricItem("Upload", formatTrafficRate(traffic.uploadBytesPerSecond), Icons.Default.Upload),
                             ))
+                            Text(traffic.linkTestStatus(), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedButton(onClick = { traffic.testLink(); refresh() },
+                                enabled = traffic.canTestLink(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Icon(Icons.Default.Refresh, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Test connection")
+                            }
                         } else {
                             Text("Connect to view app traffic rates.", style = MaterialTheme.typography.bodyMedium)
                         }
