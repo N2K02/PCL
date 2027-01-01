@@ -1,0 +1,306 @@
+//! Bounded 16 kHz mono voice path. The platform must supply authorized PCM.
+//! The echo reference is optional and must already be time-aligned; this is
+//! not a substitute for a device-calibrated acoustic echo canceller.
+use opus_rs::{Application, OpusDecoder, OpusEncoder};
+use std::collections::BTreeMap;
+
+pub const SAMPLE_RATE: usize = 16_000;
+pub const FRAME_SAMPLES: usize = 320;
+pub const MAX_PACKET: usize = 1_276;
+const MAX_QUEUED: usize = 12;
+const TAPS: usize = 128;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Levels {
+    pub rms: f32,
+    pub peak: f32,
+    pub clipped: usize,
+}
+
+pub fn levels(pcm: &[i16]) -> Levels {
+    if pcm.is_empty() { return Levels::default(); }
+    let mut sum = 0.0f64;
+    let mut peak = 0.0f32;
+    let mut clipped = 0;
+    for &v in pcm {
+        let x = v as f32 / 32768.0;
+        sum += f64::from(x) * f64::from(x);
+        peak = peak.max(x.abs());
+        if v == i16::MIN || v == i16::MAX { clipped += 1; }
+    }
+    Levels { rms: (sum / pcm.len() as f64).sqrt() as f32, peak, clipped }
+}
+
+pub fn test_tone(out: &mut [i16]) {
+    // 440 Hz at a conservative 12% full-scale, with 20 ms edge ramps.
+    let n = out.len();
+    for (i, v) in out.iter_mut().enumerate() {
+        let envelope = (i.min(n.saturating_sub(1+i)) as f32 / 320.0).clamp(0.0,1.0);
+        let phase = std::f32::consts::TAU * 440.0 * i as f32 / SAMPLE_RATE as f32;
+        *v = (phase.sin() * envelope * 0.12 * 32767.0).round() as i16;
+    }
+}
+
+/// Lightweight aligned-reference NLMS reducer. Adaptation is intentionally
+/// conservative during probable double-talk and never runs without a reference.
+struct EchoReducer {
+    history: [f32; TAPS],
+    weights: [f32; TAPS],
+    at: usize,
+}
+impl Default for EchoReducer {
+    fn default() -> Self { Self { history: [0.0; TAPS], weights: [0.0; TAPS], at: 0 } }
+}
+impl EchoReducer {
+    fn sample(&mut self, mic: f32, reference: f32, adapt: bool) -> f32 {
+        self.history[self.at] = reference;
+        let mut predicted = 0.0;
+        let mut power = 0.0001;
+        for i in 0..TAPS {
+            let x = self.history[(self.at+TAPS-i)%TAPS];
+            predicted += self.weights[i] * x;
+            power += x*x;
+        }
+        let error = (mic-predicted).clamp(-1.5,1.5);
+        if adapt && power > 0.001 {
+            let scale = 0.12 * error / power;
+            for i in 0..TAPS {
+                let x = self.history[(self.at+TAPS-i)%TAPS];
+                self.weights[i] = (self.weights[i] + scale*x).clamp(-2.0,2.0);
+            }
+        }
+        self.at = (self.at+1)%TAPS;
+        error
+    }
+}
+
+pub struct VoiceDsp {
+    prev_x: f32,
+    prev_y: f32,
+    noise_floor: f32,
+    gain: f32,
+    gate: f32,
+    echo: EchoReducer,
+    has_reference: bool,
+}
+impl Default for VoiceDsp {
+    fn default() -> Self {
+        Self { prev_x:0.0, prev_y:0.0, noise_floor:0.003, gain:1.0, gate:1.0,
+            echo:EchoReducer::default(), has_reference:false }
+    }
+}
+impl VoiceDsp {
+    pub fn process(&mut self, input: &[i16; FRAME_SAMPLES], reference: Option<&[i16; FRAME_SAMPLES]>,
+        output: &mut [i16; FRAME_SAMPLES]) {
+        // Reset adaptation when the platform removes its aligned reference.
+        if reference.is_some() != self.has_reference {
+            self.echo = EchoReducer::default();
+            self.has_reference = reference.is_some();
+        }
+        let mut samples = [0.0f32; FRAME_SAMPLES];
+        let mic_level = levels(input).rms;
+        let reference_level = reference.map_or(0.0, |r| levels(r).rms);
+        let adapt = reference_level > 0.008 && mic_level < reference_level*1.5;
+        let mut sum=0.0;
+        for i in 0..FRAME_SAMPLES {
+            let mut x = input[i] as f32 / 32768.0;
+            if let Some(r)=reference {
+                x=self.echo.sample(x,r[i] as f32/32768.0,adapt);
+            }
+            // DC and very-low-frequency rumble removal.
+            let y = x-self.prev_x+0.98*self.prev_y;
+            self.prev_x=x;
+            self.prev_y=y;
+            samples[i]=y;
+            sum+=y*y;
+        }
+        let rms=(sum/FRAME_SAMPLES as f32).sqrt();
+        if rms < self.noise_floor*2.0 || rms < 0.004 {
+            self.noise_floor=(self.noise_floor*0.98+rms*0.02).clamp(0.001,0.02);
+        }
+        let threshold=(self.noise_floor*2.5).clamp(0.003,0.025);
+        let gate_target=if rms<=threshold {0.20} else if rms>=threshold*2.0 {1.0}
+            else {0.20+0.80*(rms-threshold)/threshold};
+        let gain_target=if gate_target<0.8 {1.0} else {(0.12/rms.max(0.001)).clamp(0.65,3.0)};
+        for (i,&x) in samples.iter().enumerate() {
+            self.gain+=(gain_target-self.gain)*if gain_target<self.gain {0.008} else {0.0015};
+            self.gate+=(gate_target-self.gate)*if gate_target>self.gate {0.02} else {0.003};
+            let v=x*self.gain*self.gate;
+            let a=v.abs();
+            let limited=if a<=0.82 {v} else {v.signum()*(0.82+0.10*(a-0.82)/(a-0.72))};
+            output[i]=(limited.clamp(-0.92,0.92)*32767.0).round() as i16;
+        }
+    }
+}
+
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum VoiceError { Codec, InvalidFrame, InvalidPacket }
+
+#[derive(Clone)]
+pub struct Packet {
+    pub sequence: u32,
+    pub len: usize,
+    data: [u8; MAX_PACKET],
+}
+impl Packet {
+    pub fn from_bytes(sequence:u32, data:&[u8])->Result<Self,VoiceError> {
+        if data.is_empty()||data.len()>MAX_PACKET||sequence==u32::MAX {return Err(VoiceError::InvalidPacket)}
+        let mut packet=Self{sequence,len:data.len(),data:[0;MAX_PACKET]};
+        packet.data[..data.len()].copy_from_slice(data);
+        Ok(packet)
+    }
+    pub fn bytes(&self)->&[u8] {&self.data[..self.len]}
+}
+pub struct VoiceEncoder {
+    dsp: VoiceDsp,
+    codec: OpusEncoder,
+}
+impl VoiceEncoder {
+    pub fn new() -> Result<Self,VoiceError> {
+        let mut codec=OpusEncoder::new(SAMPLE_RATE as i32,1,Application::Voip).map_err(|_|VoiceError::Codec)?;
+        codec.bitrate_bps=16_000;
+        codec.use_cbr=true;
+        Ok(Self{dsp:VoiceDsp::default(),codec})
+    }
+    pub fn encode(&mut self,sequence:u32,input:&[i16;FRAME_SAMPLES],
+        reference:Option<&[i16;FRAME_SAMPLES]>)->Result<Packet,VoiceError> {
+        if sequence==u32::MAX {return Err(VoiceError::InvalidPacket)}
+        let mut filtered=[0;FRAME_SAMPLES];
+        self.dsp.process(input,reference,&mut filtered);
+        let mut packet=Packet{sequence,len:0,data:[0;MAX_PACKET]};
+        let len=self.codec.encode_i16(&filtered,FRAME_SAMPLES,&mut packet.data).map_err(|_|VoiceError::Codec)?;
+        if len==0||len>MAX_PACKET {return Err(VoiceError::InvalidPacket)}
+        packet.len=len;
+        Ok(packet)
+    }
+}
+pub struct VoiceDecoder {codec:OpusDecoder}
+impl VoiceDecoder {
+    pub fn new()->Result<Self,VoiceError> {
+        Ok(Self{codec:OpusDecoder::new(SAMPLE_RATE as i32,1).map_err(|_|VoiceError::Codec)?})
+    }
+    pub fn decode(&mut self,packet:Option<&Packet>,out:&mut[i16;FRAME_SAMPLES])->Result<(),VoiceError> {
+        let mut float=[0.0;FRAME_SAMPLES];
+        let n=self.codec.decode(packet.map_or(&[],Packet::bytes),FRAME_SAMPLES,&mut float).map_err(|_|VoiceError::Codec)?;
+        if n!=FRAME_SAMPLES {return Err(VoiceError::InvalidFrame)}
+        for (dst,x) in out.iter_mut().zip(float) {
+            if !x.is_finite(){return Err(VoiceError::Codec)}
+            *dst=(x.clamp(-1.0,1.0)*32767.0).round() as i16;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub enum Playout { Wait, Packet(Packet), Missing(u32), Exhausted }
+
+/// Per-session bounded sequence queue. One tick per 20 ms. Rebuffering after
+/// consecutive underruns increases the prefill target, never stores unbounded
+/// audio and never replays a packet.
+pub struct JitterBuffer {
+    queue:BTreeMap<u32,Packet>,
+    next:u32,
+    target:usize,
+    warmup:usize,
+    started:bool,
+    misses:usize,
+}
+impl JitterBuffer {
+    pub fn new(first_sequence:u32)->Self{
+        Self{queue:BTreeMap::new(),next:first_sequence,target:3,warmup:0,started:false,misses:0}
+    }
+    pub fn push(&mut self,p:Packet)->bool{
+        let Some(distance)=p.sequence.checked_sub(self.next) else{return false};
+        if distance>=MAX_QUEUED as u32||self.queue.len()>=MAX_QUEUED||self.queue.contains_key(&p.sequence){return false}
+        self.queue.insert(p.sequence,p);true
+    }
+    pub fn tick(&mut self)->Playout{
+        if self.next==u32::MAX {return Playout::Exhausted}
+        if !self.started {
+            if self.queue.is_empty(){return Playout::Wait}
+            self.warmup+=1;
+            if self.queue.len()<self.target && self.warmup<self.target {return Playout::Wait}
+            self.started=true;self.warmup=0;
+        }
+        let seq=self.next;
+        self.next+=1;
+        if let Some(packet)=self.queue.remove(&seq) {self.misses=0;Playout::Packet(packet)}
+        else {
+            self.misses+=1;
+            if self.misses>=2 {
+                self.target=(self.target+1).min(6);
+                self.started=false;self.warmup=0;self.misses=0;
+            }
+            Playout::Missing(seq)
+        }
+    }
+    pub fn queued(&self)->usize {self.queue.len()}
+    pub fn target_frames(&self)->usize {self.target}
+}
+
+#[cfg(test)]mod tests {
+    use super::*;
+    fn sine(amp:f32,frame:usize)->[i16;FRAME_SAMPLES] {
+        std::array::from_fn(|i|((std::f32::consts::TAU*440.0*(frame*FRAME_SAMPLES+i)as f32/SAMPLE_RATE as f32).sin()*amp*32767.0)as i16)
+    }
+    #[test]fn silence_dc_noise_and_limiting() {
+        let mut dsp=VoiceDsp::default();let mut out=[0;FRAME_SAMPLES];
+        for _ in 0..20{dsp.process(&[1000;FRAME_SAMPLES],None,&mut out)}
+        assert!(levels(&out).rms<0.001);
+        let quiet=sine(0.001,0);
+        for _ in 0..20{dsp.process(&quiet,None,&mut out)}
+        assert!(levels(&out).rms<levels(&quiet).rms);
+        for i in 0..20{dsp.process(&sine(0.08,i),None,&mut out)}
+        assert!(levels(&out).rms>0.04);
+        for i in 0..20{dsp.process(&sine(1.0,i),None,&mut out)}
+        assert!(levels(&out).peak<=0.93);
+        assert_eq!(levels(&out).clipped,0);
+    }
+    #[test]fn aligned_echo_reduces_residual() {
+        let mut echo=EchoReducer::default();
+        let mut state=1234567u32;
+        let mut tail=0.0;
+        for i in 0..6400 {
+            state=state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let x=((state>>16)as i16 as f32/32768.0)*0.2;
+            let e=echo.sample(x*0.6,x,true);
+            if i>=6080{tail+=e*e}
+        }
+        assert!((tail/320.0f32).sqrt()<0.015);
+    }
+    #[test]fn tone_is_bounded_and_smooth() {
+        let mut pcm=[0;9600];test_tone(&mut pcm);
+        assert_eq!(pcm[0],0);assert_eq!(pcm[9599],0);
+        assert!(levels(&pcm).peak>0.10&&levels(&pcm).peak<=0.121);
+    }
+    #[test]fn opus_roundtrip_and_loss() {
+        let mut enc=VoiceEncoder::new().unwrap();let mut dec=VoiceDecoder::new().unwrap();
+        let mut pcm=[0;FRAME_SAMPLES];
+        for seq in 0..15{
+            let packet=enc.encode(seq,&sine(0.2,seq as usize),None).unwrap();
+            assert!(packet.len>0&&packet.len<=MAX_PACKET);
+            dec.decode(Some(&packet),&mut pcm).unwrap();
+        }
+        assert!(levels(&pcm).rms>0.01);
+        dec.decode(None,&mut pcm).unwrap();
+        assert!(levels(&pcm).peak<=1.0);
+        assert!(Packet::from_bytes(1,&[]).is_err());
+        assert!(Packet::from_bytes(1,&[0;MAX_PACKET+1]).is_err());
+    }
+    #[test]fn jitter_reorders_deduplicates_and_bounds() {
+        let mut j=JitterBuffer::new(0);
+        let p=|seq|Packet::from_bytes(seq,&[1]).unwrap();
+        assert!(j.push(p(1)));assert!(!j.push(p(1)));assert!(!j.push(p(12)));
+        assert!(matches!(j.tick(),Playout::Wait));assert!(j.push(p(0)));assert!(j.push(p(2)));
+        for seq in 0..3 {assert!(matches!(j.tick(),Playout::Packet(x) if x.sequence==seq))}
+        assert!(!j.push(p(1)));
+        assert!(matches!(j.tick(),Playout::Missing(3)));
+        assert!(matches!(j.tick(),Playout::Missing(4)));
+        assert_eq!(j.target_frames(),4);
+        assert!(matches!(j.tick(),Playout::Wait));
+        for seq in 5..17{assert!(j.push(p(seq)))}
+        assert_eq!(j.queued(),12);
+        assert!(!j.push(p(17)));
+        assert!(matches!(j.tick(),Playout::Packet(x) if x.sequence==5));
+    }
+}

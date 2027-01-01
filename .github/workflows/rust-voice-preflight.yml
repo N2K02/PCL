@@ -1,0 +1,36 @@
+name: Rust voice engine preflight
+
+on:
+  push:
+    branches: [experimental-bounded-contact-frames]
+    paths:
+      - 'native/voice-engine/**'
+      - '.github/workflows/rust-voice-preflight.yml'
+  pull_request:
+    paths:
+      - 'native/voice-engine/**'
+      - '.github/workflows/rust-voice-preflight.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  voice-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test Rust DSP, Opus and jitter policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal
+          cd native/voice-engine
+          cargo +1.101.0 generate-lockfile
+          echo PCL_VOICE_LOCK_BEGIN
+          cat Cargo.lock
+          echo PCL_VOICE_LOCK_END
+          cargo +1.101.0 test --locked --release
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android; do
+            rustup target add --toolchain 1.101.0 "$target"
+            cargo +1.101.0 check --locked --target "$target"
+          done
