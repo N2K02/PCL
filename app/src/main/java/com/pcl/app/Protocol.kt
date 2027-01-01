@@ -35,6 +35,7 @@ object Protocol {
     const val CALL_STATE_REFRESH_ID = "CALL_STATE_REFRESH_ID"
     const val LINK_PROBE = "LINK_PROBE_V1"
     const val ADVANCED_CALLS = "ADVANCED_CALLS_V1"
+    const val LIVE_VOICE = "LIVE_VOICE_V1"
 }
 
 /**
@@ -46,13 +47,13 @@ object Commands {
     /** Sent by the Remote; handled only on the Gateway. */
     val GATEWAY_HANDLES = setOf(
         "ANSWER", "REJECT", "HANGUP", "DIAL", "DIAL_SIM", "CALL_LOG_ACK", "SYNC_CONTACTS", "CALL_STATE_QUERY",
-        "AUDIO_VOLUME", "AUDIO_STEP", "AUDIO_ROUTE", "AUDIO_QUERY", "AUDIO_MODE", "LINK_PING", "LINK_PONG", "ADV_REQUEST"
+        "AUDIO_VOLUME", "AUDIO_STEP", "AUDIO_ROUTE", "AUDIO_QUERY", "AUDIO_MODE", "LINK_PING", "LINK_PONG", "ADV_REQUEST", "VOICE_OFFER", "VOICE_GO", "VOICE_STOP", "VOICE_FRAME"
     )
 
     /** Sent by the Gateway; handled only on the Remote. */
     val REMOTE_HANDLES = setOf(
         "CALL", "CALL_LOGGED", "CALL_RESULT", "CONTACTS_HASH", "CONTACTS_BEGIN", "CONTACTS", "CONTACTS_END",
-        "CONTACTS_RESULT", "AUDIO_STATUS", "AUDIO_RESULT", "LINK_PING", "LINK_PONG", "ADV_STATE", "ADV_RESULT"
+        "CONTACTS_RESULT", "AUDIO_STATUS", "AUDIO_RESULT", "LINK_PING", "LINK_PONG", "ADV_STATE", "ADV_RESULT", "VOICE_READY", "VOICE_ACTIVE", "VOICE_STOP", "VOICE_FRAME"
     )
 }
 

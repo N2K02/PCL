@@ -77,6 +77,8 @@ class GatewayDialActivity:ComponentActivity(){
 /** Local in-call UI remains available even when the Bluetooth companion is stopped. */
 @Suppress("DEPRECATION")
 class GatewayInCallActivity:ComponentActivity(){
+    override fun onResume(){super.onResume();LiveVoiceVisibility.gateway=true;Hub.notifyUi()}
+    override fun onPause(){LiveVoiceVisibility.gateway=false;Hub.service?.liveVoice?.validate();super.onPause()}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         if(Build.VERSION.SDK_INT>=27)setShowWhenLocked(true)
@@ -117,6 +119,20 @@ class GatewayInCallActivity:ComponentActivity(){
                         if(a.supportedRouteMask and route!=0)OutlinedButton(onClick={GatewayInCallService.instance?.setLocalRoute(route)},
                             enabled=a.route!=route,modifier=Modifier.fillMaxWidth()){Text(label)}
                     }
+                }
+                val access by GatewayAudioAccess.status.collectAsState()
+                val voice = Hub.service?.liveVoice
+                if (voice != null && calls.size == 1 && calls[0].state == 1) {
+                    val voiceStatus by voice.status.collectAsState()
+                    Text("Live call audio · experimental",style=MaterialTheme.typography.titleMedium)
+                    Text(access,style=MaterialTheme.typography.bodySmall)
+                    Text(voiceStatus,style=MaterialTheme.typography.bodySmall)
+                    Text("Allow only for this call. Both phones must keep their call screens open.",style=MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick={GatewayAudioAccess.authorize(this@GatewayInCallActivity)},enabled=!voice.busy(),
+                        modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Check cellular audio access")}
+                    OutlinedButton(onClick={voice.allowGateway()},enabled=access=="Supported"&&voice.canStart(),
+                        modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Allow remote audio for this call")}
+                    TextButton(onClick={voice.stop()}){Text("Return audio to Gateway / cancel consent")}
                 }
                 if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
                 TextButton(onClick={finish()}){Text("Back to phone")}

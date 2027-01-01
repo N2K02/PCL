@@ -26,3 +26,6 @@
 -keep class com.pcl.app.ContactReceiveSnapshot$Completed { *; }
 -keep class com.pcl.app.RemoteRingDeadline { *; }
 -keep class com.pcl.app.SimCallRecoveryGuard { *; }
+
+# Shizuku instantiates the non-daemon PCM user service by class name.
+-keep class com.pcl.app.CellularAudioUserService { *; }

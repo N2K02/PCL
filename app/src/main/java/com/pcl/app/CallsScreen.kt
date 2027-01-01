@@ -127,6 +127,9 @@ internal class CallsUi(
     val advanced: AdvancedSnapshot = AdvancedSnapshot(0,emptyList()),
     val advancedStatus: String = "",
     val advancedBusy: Boolean = false,
+    val liveVoiceAvailable: Boolean = false,
+    val liveVoiceBusy: Boolean = false,
+    val liveVoiceStatus: String = "",
 )
 
 class CallsActions(
@@ -141,6 +144,8 @@ class CallsActions(
     val refreshGatewayAudio: () -> Unit,
     val simCallFromSlot: (number: String, name: String, slot: Int) -> Unit = { _, _, _ -> },
     val advancedAction: (Long,Int,String) -> Unit = { _,_,_ -> },
+    val startLiveVoice: () -> Unit = {},
+    val stopLiveVoice: () -> Unit = {},
 )
 
 private enum class CallsSection(val label: String, val icon: ImageVector) {
@@ -179,6 +184,15 @@ internal fun CallsScreen(ui: CallsUi, actions: CallsActions, modifier: Modifier 
                 Column(Modifier.fillMaxWidth().heightIn(max = panelLimit)
                     .verticalScroll(rememberScrollState())) {
                     RemoteAdvancedCalls(ui.advanced,ui.advancedStatus,ui.advancedBusy,actions.advancedAction)
+                    if(ui.liveVoiceAvailable || ui.liveVoiceBusy) {
+                        Text("Live call audio · experimental", style = MaterialTheme.typography.titleMedium)
+                        Text(ui.liveVoiceStatus, style = MaterialTheme.typography.bodySmall)
+                        Text("Both call screens must remain open. The Gateway must allow this call first.", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = if(ui.liveVoiceBusy) actions.stopLiveVoice else actions.startLiveVoice,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text(if(ui.liveVoiceBusy) "Return audio to Gateway" else "Start live audio")
+                        }
+                    }
                     if (ui.callState != LinkService.CALL_IDLE) ActiveCallCard(ui, actions)
                 }
             }

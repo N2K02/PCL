@@ -42,6 +42,8 @@ class FrameWriter(stream: OutputStream) {
     @Volatile internal var secure = false
     @Volatile internal var peerSupportsAdvancedCalls = false
     internal val advanced = AdvancedSession()
+    @Volatile internal var peerSupportsLiveVoice = false
+    internal val voiceQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile internal var peerSupportsLinkProbe = false
     internal val linkHealth = LinkHealth()
     internal val contactSendGate = ContactTransferGate()

@@ -549,6 +549,12 @@ class LinkService : Service() {
     private var worker: Thread? = null
     private val io = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(128))
     private val linkPolicy = LinkPolicy()
+    internal val liveVoice by lazy { LiveVoiceController(applicationContext,
+        owner = { writer?.takeIf { hasSecureLink() && it.peerSupportsLiveVoice && it.peerSupportsAdvancedCalls } },
+        gateway = { role == ROLE_GATEWAY },
+        snapshot = { if (role == ROLE_GATEWAY) GatewayInCallService.snapshot else advancedSnapshot() },
+        control = { w, parts -> sendFor(w, *parts) },
+        frame = { w, lease, packet -> sendVoiceFrame(w, lease, packet) }) }
     // Contacts and telecom providers can block for seconds on some OEMs. Do not
     // query them on the Bluetooth reader or the phone-state broadcast thread.
     private val contactsExecutor = Executors.newSingleThreadExecutor()
@@ -675,6 +681,8 @@ class LinkService : Service() {
 
     override fun onDestroy() {
         shutdown()
+        liveVoice.destroy()
+        GatewayAudioAccess.release()
         io.shutdownNow()
         contactsExecutor.shutdownNow()
         phoneDataExecutor.shutdownNow()
@@ -870,6 +878,7 @@ class LinkService : Service() {
 
     /** Only a matching secure socket can receive call-specific Telecom state. */
     internal fun publishAdvancedCalls() {
+        trafficHandler.post { liveVoice.validate() }
         val w = writer ?: return
         if (role != ROLE_GATEWAY || !hasSecureLink() || !w.peerSupportsAdvancedCalls) return
         val state = GatewayInCallService.snapshot
@@ -1193,7 +1202,7 @@ class LinkService : Service() {
             // protects process recreation where no disconnect callback ran.
             if (role == ROLE_REMOTE) CallHistory.onLinkLost()
             send("HELLO", role, Protocol.VERSION.toString(), appVersion,
-                Protocol.CALL_STATE_REFRESH, Protocol.CALL_STATE_REFRESH_ID, Protocol.LINK_PROBE, Protocol.ADVANCED_CALLS)
+                Protocol.CALL_STATE_REFRESH, Protocol.CALL_STATE_REFRESH_ID, Protocol.LINK_PROBE, Protocol.ADVANCED_CALLS, Protocol.LIVE_VOICE)
             // Wait for a compatible HELLO before sending any call/contact information.
             val input = FrameReader(DataInputStream(BufferedInputStream(rawInput ?: s.inputStream, 16384)))
             val contactSnapshot = ContactReceiveSnapshot()
@@ -1211,7 +1220,7 @@ class LinkService : Service() {
             // Output setup can fail before a writer exists, so use socket ownership then.
             if (ownsFrameSession(socket, s, writer, w, alive(gen))) {
                 writer = null
-                w?.let { old -> trafficHandler.post { GatewayInCallService.instance?.cancelRemote(old) } }
+                w?.let { old -> trafficHandler.post { GatewayInCallService.instance?.cancelRemote(old); liveVoice.disconnected(old) } }
                 if (socket === s) socket = null
                 connected = false
                 clearPendingAudioRequests()
@@ -1337,6 +1346,7 @@ class LinkService : Service() {
             serverSocket?.close()
         } catch (e: Exception) {
         }
+        liveVoice.stop("Link stopped")
         val oldWriter = writer
         closeSocket()
         oldWriter?.let { old -> trafficHandler.post { GatewayInCallService.instance?.cancelRemote(old) } }
@@ -1422,6 +1432,22 @@ class LinkService : Service() {
         }
     }
 
+    /** One queued audio frame per socket, never block or fill the ordered call-control queue. */
+    private fun sendVoiceFrame(w: FrameWriter, lease: Long, packet: ByteArray) {
+        if (!liveVoice.owns(w, lease) || io.queue.isNotEmpty() || !w.voiceQueued.compareAndSet(false,true)) return
+        val payload = WireFrame.encode("VOICE_FRAME|$lease|" + Base64.encodeToString(packet, Base64.NO_WRAP))
+        if (payload == null) { w.voiceQueued.set(false); return }
+        try {
+            io.execute {
+                try {
+                    if (writer === w && connected && liveVoice.owns(w, lease)) txTotal.addAndGet(w.writeCmd(payload))
+                } catch (_: Exception) {
+                    if (writer === w) closeSocket()
+                } finally { w.voiceQueued.set(false) }
+            }
+        } catch (_: RejectedExecutionException) { w.voiceQueued.set(false) }
+    }
+
     private fun handleCommand(msg: String, sessionWriter: FrameWriter, sessionGeneration: Int, contactSnapshot: ContactReceiveSnapshot) {
         // A previously blocked reader must never mutate the newly connected session.
         if (!running || !connected || writer !== sessionWriter || generation != sessionGeneration) return
@@ -1459,6 +1485,7 @@ class LinkService : Service() {
                 }
                 sessionWriter.peerSupportsLinkProbe = p.getOrNull(6) == Protocol.LINK_PROBE
                 sessionWriter.peerSupportsAdvancedCalls = p.getOrNull(7) == Protocol.ADVANCED_CALLS
+                sessionWriter.peerSupportsLiveVoice = p.getOrNull(8) == Protocol.LIVE_VOICE
                 if (role == ROLE_GATEWAY) {
                     sendCallState()
                     sendContactsFingerprint()
@@ -1467,10 +1494,20 @@ class LinkService : Service() {
                     gatewayAudioStatus()
                 }
             }
+            "VOICE_FRAME" -> {
+                if (sessionWriter.secure && sessionWriter.peerSupportsLiveVoice) liveVoice.receive(sessionWriter, p)
+            }
+            "VOICE_OFFER", "VOICE_READY", "VOICE_GO", "VOICE_ACTIVE", "VOICE_STOP" -> {
+                if (!sessionWriter.secure || !sessionWriter.peerSupportsLiveVoice) return
+                trafficHandler.post {
+                    if (writer === sessionWriter && generation == sessionGeneration && hasSecureLink())
+                        liveVoice.onControl(sessionWriter, p)
+                }
+            }
             "ADV_STATE" -> {
                 if (!sessionWriter.secure || !sessionWriter.peerSupportsAdvancedCalls || p.size != 3) return
                 val state = AdvancedSnapshot.parse(arg1, p[2]) ?: return
-                if (sessionWriter.advanced.update(state)) Hub.notifyUi()
+                if (sessionWriter.advanced.update(state)) { Hub.notifyUi(); trafficHandler.post { liveVoice.validate() } }
             }
             "ADV_RESULT" -> {
                 if (!sessionWriter.secure || !sessionWriter.peerSupportsAdvancedCalls || p.size != 3) return

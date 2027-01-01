@@ -21,8 +21,8 @@ chmod +x gradlew
 ./gradlew --no-daemon assembleRelease
 adb root >/dev/null; sleep 3; adb wait-for-device
 adb install -r app/build/outputs/apk/release/app-release.apk
-if adb shell dumpsys package "$PKG" | grep -q "rikka.shizuku.ShizukuProvider"; then
-  fail "Manual-only telecom app must not register the Shizuku provider"
+if ! adb shell dumpsys package "$PKG" | grep "rikka.shizuku.ShizukuProvider" >/dev/null; then
+  fail "Explicit cellular-audio Shizuku provider missing"
 fi
 adb logcat -c; adb logcat -b crash -c
 reliability start "$PKG" "$OUT" cold-start

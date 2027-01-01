@@ -10,7 +10,7 @@
     <!-- Optional post-call SIM enrichment. This is hard-restricted on modern Android;
          a compatible installer must allowlist it. No core calling feature depends on it. -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
-    <!-- Optional, foreground-only local audio diagnostics. Never used by LinkService. -->
+    <!-- Optional foreground-only diagnostics and explicitly authorized Remote call audio. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
@@ -70,6 +70,10 @@
             android:name=".LinkService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <!-- Explicitly authorized cellular audio only; update installation stays manual. -->
+        <provider android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku" android:exported="true"
+            android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <provider
             android:name=".UpdateFileProvider"
             android:authorities="${applicationId}.updates"

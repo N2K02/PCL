@@ -163,6 +163,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        LiveVoiceVisibility.remote = true
         Hub.listener = { refresh() }
         LiveUpdater.onResume(this)
         refresh()
@@ -170,12 +171,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         audioTest?.cancel()
+        LiveVoiceVisibility.remote = false
+        Hub.service?.liveVoice?.validate()
         Hub.listener = null
         super.onPause()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 96) { refresh(); return }
         if (requestCode == REQUEST_AUDIO_TEST) {
             audioTestStatus = if (granted(Manifest.permission.RECORD_AUDIO)) "Microphone permission granted. Tap Test microphone."
                 else "Optional microphone permission not granted."
@@ -426,11 +430,19 @@ class MainActivity : ComponentActivity() {
                         advanced = service?.advancedSnapshot() ?: AdvancedSnapshot(0,emptyList()),
                         advancedStatus = service?.advancedStatus().orEmpty(),
                         advancedBusy = service?.advancedBusy() == true,
+                        liveVoiceAvailable = service?.liveVoice?.canStart() == true,
+                        liveVoiceBusy = service?.liveVoice?.busy() == true,
+                        liveVoiceStatus = service?.liveVoice?.status?.value.orEmpty(),
                     ),
                     actions = CallsActions(
                         simCall = { number, name -> service?.dial(number, name) },
                         simCallFromSlot = { number, name, slot -> service?.dialWithSim(number, name, slot) },
                         advancedAction = { id,action,digit -> service?.requestAdvanced(id,action,digit) },
+                        startLiveVoice = {
+                            if (granted(Manifest.permission.RECORD_AUDIO)) { audioTest?.cancel(); service?.liveVoice?.requestRemote() }
+                            else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 96)
+                        },
+                        stopLiveVoice = { service?.liveVoice?.stop() },
                         answer = { service?.answer() },
                         reject = { service?.reject() },
                         hangUp = { service?.hangUp() },
