@@ -380,6 +380,10 @@ class LinkService : Service() {
     }
 
     private fun gatewaySetAudioRoute(route: String, requestId: String = "") {
+        if (liveVoice.busy()) {
+            send("AUDIO_RESULT", "ROUTE", "BUSY", requestId)
+            return
+        }
         if (!GatewayAudioRoutePolicy.valid(route)) {
             send("AUDIO_RESULT", "ROUTE", "INVALID", requestId)
             return

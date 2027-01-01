@@ -38,7 +38,7 @@ internal class GatewayInCallService : InCallService() {
     private var previous=emptyList<AdvancedCall>()
     private var pendingRemote:Pending?=null
     private data class Pending(val owner:Any,val id:Long,val action:Int,val before:List<AdvancedCall>,
-        val graphBefore:Map<Long,Int>,val conferencesBefore:Set<Set<Long>>,val reply:(String)->Unit)
+        val graphBefore:Map<Long,Int>,val conferencesBefore:Map<Long,Set<Long>>,val reply:(String)->Unit)
     private val expire=Runnable{finishPending("Not confirmed by Telecom")}
     companion object {
         private val ids=AtomicLong(0)
@@ -92,11 +92,11 @@ internal class GatewayInCallService : InCallService() {
         return runCatching{c.phoneAccountSelected(handle,false);true}.getOrDefault(false)
     }
     private fun graphStates():Map<Long,Int> = entries.entries.associate{it.value.id to state(it.key)}
-    private fun conferenceMembers():Set<Set<Long>> = entries.keys.mapNotNull{c->
+    private fun conferenceMembers():Map<Long,Set<Long>> = entries.entries.mapNotNull{(c,e)->
         if(c.children.size<2)return@mapNotNull null
         val ids=c.children.mapNotNull{entries[it]?.id}.toSet()
-        ids.takeIf{it.size==c.children.size}
-    }.toSet()
+        ids.takeIf{it.size==c.children.size}?.let{e.id to it}
+    }.toMap()
 
     override fun onCreate(){
         super.onCreate()

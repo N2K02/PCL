@@ -204,10 +204,11 @@ pub struct JitterBuffer {
     warmup:usize,
     started:bool,
     misses:usize,
+    stable:usize,
 }
 impl JitterBuffer {
     pub fn new(first_sequence:u32)->Self{
-        Self{queue:BTreeMap::new(),next:first_sequence,target:3,warmup:0,started:false,misses:0}
+        Self{queue:BTreeMap::new(),next:first_sequence,target:3,warmup:0,started:false,misses:0,stable:0}
     }
     pub fn push(&mut self,p:Packet)->bool{
         let Some(distance)=p.sequence.checked_sub(self.next) else{return false};
@@ -227,8 +228,14 @@ impl JitterBuffer {
         }
         let seq=self.next;
         self.next+=1;
-        if let Some(packet)=self.queue.remove(&seq) {self.misses=0;Playout::Packet(packet)}
+        if let Some(packet)=self.queue.remove(&seq) {
+            self.misses=0;
+            self.stable+=1;
+            if self.stable>=250{self.target=self.target.saturating_sub(1).max(3);self.stable=0;}
+            Playout::Packet(packet)
+        }
         else {
+            self.stable=0;
             self.misses+=1;
             if self.misses>=2 {
                 self.target=(self.target+1).min(6);
@@ -289,6 +296,22 @@ impl JitterBuffer {
         assert!(levels(&pcm).peak<=1.0);
         assert!(Packet::from_bytes(1,&[]).is_err());
         assert!(Packet::from_bytes(1,&[0;MAX_PACKET+1]).is_err());
+    }
+    #[test]fn stable_playout_reduces_future_prefill_without_dropping_voice(){
+        let mut j=JitterBuffer::new(0);
+        let p=|seq|Packet::from_bytes(seq,&[1]).unwrap();
+        for seq in 0..3{assert!(j.push(p(seq)))}
+        for _ in 0..3{assert!(matches!(j.tick(),Playout::Packet(_)))}
+        assert!(matches!(j.tick(),Playout::Missing(3)));
+        assert!(matches!(j.tick(),Playout::Missing(4)));
+        assert_eq!(j.target_frames(),4);
+        for seq in 5..9{assert!(j.push(p(seq)))}
+        for seq in 5..255{
+            assert!(matches!(j.tick(),Playout::Packet(x) if x.sequence==seq));
+            assert!(j.push(p(seq+4)));
+        }
+        assert_eq!(j.target_frames(),3);
+        assert_eq!(j.queued(),4);
     }
     #[test]fn jitter_reorders_deduplicates_and_bounds() {
         let mut j=JitterBuffer::new(0);

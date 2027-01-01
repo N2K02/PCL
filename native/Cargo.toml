@@ -11,6 +11,6 @@ pcl_secure_transport = { path = "secure-transport" }
 pcl_voice_engine = { path = "voice-engine" }
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
 lto = true
 codegen-units = 1
