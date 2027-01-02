@@ -94,8 +94,8 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-        implementation("dev.n2k02:updater:0.1.0-exp-118da9bb39a9") {
-            version { strictly("0.1.0-exp-118da9bb39a9") }
+        implementation("dev.n2k02:updater:0.1.0-exp-3de2e7f2c331") {
+            version { strictly("0.1.0-exp-3de2e7f2c331") }
             // No automatic install while external telecom events are not reservable.
             exclude(group = "dev.rikka.shizuku", module = "provider")
         }
@@ -110,7 +110,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-118da9bb39a9")
+        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-3de2e7f2c331")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -149,7 +149,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // Only the independently verified exact experimental artifact is exempt from the stable minimum.
-            if (version == "0.1.0-exp-118da9bb39a9") return@forEach
+            if (version == "0.1.0-exp-3de2e7f2c331") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -170,9 +170,9 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 
 // Immutable artifacts verified by the shared updater/core publication and independent readback.
 // Check original AAR bytes, not an AGP-transformed classes JAR, and enforce the resolved runtime graph.
-val verifiedUpdaterVersion = "0.1.0-exp-118da9bb39a9"
+val verifiedUpdaterVersion = "0.1.0-exp-3de2e7f2c331"
 val verifiedUpdaterSha256 = "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f"
-val verifiedNetworkCoreVersion = "0.1.0-exp-1052b244eaee"
+val verifiedNetworkCoreVersion = "0.1.0-exp-504f687a4a62"
 val verifiedNetworkCoreSha256 = "298842d3409e41eabb88a9b21e39bf59fed641d81588f48f4f8a75f93d39d8ed"
 // PCL owns its Bluetooth/voice engines; the updater is its only NetworkCore consumer.
 // Substitute only the exact published full edge. Reject mixed engines rather than
