@@ -31,6 +31,18 @@ pub fn levels(pcm: &[i16]) -> Levels {
     Levels { rms: (sum / pcm.len() as f64).sqrt() as f32, peak, clipped }
 }
 
+// Echo adaptation needs RMS only. Preserve the exact normalized f64
+// accumulation and final f32 rounding used by the public level meter.
+fn rms_only(pcm: &[i16]) -> f32 {
+    if pcm.is_empty() { return 0.0; }
+    let mut sum = 0.0f64;
+    for &v in pcm {
+        let x = v as f32 / 32768.0;
+        sum += f64::from(x) * f64::from(x);
+    }
+    (sum / pcm.len() as f64).sqrt() as f32
+}
+
 pub fn test_tone(out: &mut [i16]) {
     // 440 Hz at a conservative 12% full-scale, with 20 ms edge ramps.
     let n = out.len();
@@ -111,8 +123,8 @@ impl VoiceDsp {
         // Without an aligned reference adaptation is disabled. Avoid
         // an otherwise unused mic-level pass (including its square root).
         let adapt = reference.is_some_and(|r| {
-            let reference_level = levels(r).rms;
-            reference_level > 0.008 && levels(input).rms < reference_level*1.5
+            let reference_level = rms_only(r);
+            reference_level > 0.008 && rms_only(input) < reference_level*1.5
         });
         let mut sum=0.0;
         for i in 0..FRAME_SAMPLES {
@@ -276,6 +288,23 @@ impl JitterBuffer {
 
 #[cfg(test)]mod tests {
     use super::*;
+    #[test]
+    fn adaptation_rms_matches_public_meter_bit_for_bit() {
+        assert_eq!(rms_only(&[]).to_bits(), levels(&[]).rms.to_bits());
+        let mut frame = [0i16; FRAME_SAMPLES];
+        let mut seed = 29u32;
+        for count in 0..=FRAME_SAMPLES {
+            for value in &mut frame {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                *value = (seed >> 16) as i16;
+            }
+            assert_eq!(rms_only(&frame[..count]).to_bits(), levels(&frame[..count]).rms.to_bits());
+        }
+        for value in [i16::MIN, i16::MAX, -262, -1, 0, 1, 262] {
+            frame.fill(value);
+            assert_eq!(rms_only(&frame).to_bits(), levels(&frame).rms.to_bits());
+        }
+    }
     fn sine(amp:f32,frame:usize)->[i16;FRAME_SAMPLES] {
         std::array::from_fn(|i|((std::f32::consts::TAU*440.0*(frame*FRAME_SAMPLES+i)as f32/SAMPLE_RATE as f32).sin()*amp*32767.0)as i16)
     }
