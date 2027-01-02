@@ -60,9 +60,17 @@ impl EchoReducer {
         // instead of computing a circular index for every coefficient.
         let (before, after) = self.history.split_at(self.at + 1);
         let history = before.iter().rev().chain(after.iter().rev());
-        for (&weight, &x) in self.weights.iter().zip(history.clone()) {
-            predicted += weight * x;
-            power += x*x;
+        if adapt {
+            for (&weight, &x) in self.weights.iter().zip(history.clone()) {
+                predicted += weight * x;
+                power += x*x;
+            }
+        } else {
+            // During double-talk or quiet reference, the coefficients are
+            // frozen; only the prediction is needed. No power accumulation.
+            for (&weight, &x) in self.weights.iter().zip(history.clone()) {
+                predicted += weight * x;
+            }
         }
         let error = (mic-predicted).clamp(-1.5,1.5);
         if adapt && power > 0.001 {
@@ -319,6 +327,24 @@ impl JitterBuffer {
             assert_eq!(a.at,b.at);
             assert_eq!(a.history.map(f32::to_bits),b.history.map(f32::to_bits));
             assert_eq!(a.weights.map(f32::to_bits),b.weights.map(f32::to_bits));
+        }
+    }
+    #[test]fn frozen_echo_prediction_matches_reference_during_sustained_double_talk() {
+        let mut a=EchoReducer::default();
+        let mut b=EchoReducer::default();
+        let mut seed=53u32;
+        for i in 0..TAPS*40 {
+            seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let reference=(seed>>16) as i16 as f32/32768.0*0.3;
+            let adapt=i<TAPS*8||i>=TAPS*36;
+            let mic=if adapt {reference*0.5}else{0.6-reference*0.5};
+            let previous=a.weights.map(f32::to_bits);
+            assert_eq!(a.sample(mic,reference,adapt).to_bits(),
+                echo_reference(&mut b,mic,reference,adapt).to_bits());
+            assert_eq!(a.weights.map(f32::to_bits),b.weights.map(f32::to_bits));
+            if !adapt {assert_eq!(a.weights.map(f32::to_bits),previous);}
+            assert_eq!(a.history.map(f32::to_bits),b.history.map(f32::to_bits));
+            assert_eq!(a.at,b.at);
         }
     }
     #[test]fn absent_reference_remains_inactive_and_resets_previous_echo() {
