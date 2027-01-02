@@ -31,10 +31,20 @@ pub fn levels(pcm: &[i16]) -> Levels {
     Levels { rms: (sum / pcm.len() as f64).sqrt() as f32, peak, clipped }
 }
 
-// Echo adaptation needs RMS only. Preserve the exact normalized f64
-// accumulation and final f32 rounding used by the public level meter.
+// Echo adaptation needs RMS only. For a bounded voice frame each squared
+// PCM16 value and their sum are exact integers (at most 320 * 2^30).
+// Scaling by 2^-30 after summation is bit-identical to the old f64 loop.
 fn rms_only(pcm: &[i16]) -> f32 {
     if pcm.is_empty() { return 0.0; }
+    if pcm.len() <= FRAME_SAMPLES {
+        let energy = pcm.iter().fold(0u64, |sum, &v| {
+            let sample = i32::from(v);
+            sum + (sample * sample) as u64
+        });
+        let normalized = energy as f64 / 1_073_741_824.0;
+        return (normalized / pcm.len() as f64).sqrt() as f32;
+    }
+    // Preserve the generic reference semantics for any larger caller.
     let mut sum = 0.0f64;
     for &v in pcm {
         let x = v as f32 / 32768.0;
@@ -304,6 +314,17 @@ impl JitterBuffer {
             frame.fill(value);
             assert_eq!(rms_only(&frame).to_bits(), levels(&frame).rms.to_bits());
         }
+    }
+    #[test]
+    fn bounded_integer_energy_matches_original_meter_on_extreme_frames() {
+        let mut pcm = [i16::MIN; FRAME_SAMPLES];
+        for n in 0..=FRAME_SAMPLES {
+            pcm[..n].fill(i16::MAX);
+            assert_eq!(rms_only(&pcm).to_bits(), levels(&pcm).rms.to_bits());
+            assert_eq!(rms_only(&pcm[..n]).to_bits(), levels(&pcm[..n]).rms.to_bits());
+        }
+        let larger = vec![i16::MIN; FRAME_SAMPLES + 1];
+        assert_eq!(rms_only(&larger).to_bits(), levels(&larger).rms.to_bits());
     }
     fn sine(amp:f32,frame:usize)->[i16;FRAME_SAMPLES] {
         std::array::from_fn(|i|((std::f32::consts::TAU*440.0*(frame*FRAME_SAMPLES+i)as f32/SAMPLE_RATE as f32).sin()*amp*32767.0)as i16)

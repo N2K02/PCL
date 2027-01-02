@@ -1,12 +1,7 @@
 ## Experimental
-- Improved: Rust echo adaptation measures RMS only, and frozen adaptation skips unused reference power calculations; bit-exact regression coverage retained.
-- Improved: Fixed-size Rust voice jitter queue removes per-packet tree allocation and preserves adaptive playout and packet ordering.
-- Improved: Latest verified lightweight Rust NetworkCore and manual-only updater; PCL retains independent voice, Bluetooth and call-safety features.
-- Improved: Rust voice echo processing traverses the ring directly and avoids unused level calculations when no aligned reference is available.
-- Improved: Native contact offset parsing stops as soon as its allocated output capacity is exhausted.
-- Improved: Advanced call snapshots decode and validate in the Rust wire engine.
-- Fixed: Invalid, ambiguous or overflowing call identifiers and duplicate records fail closed.
-- Added: Regression tests for canonical snapshots, malformed records and numeric boundaries.
+- Improved: Rust echo adaptation calculates bounded PCM16 energy with exact integer accumulation.
+- Improved: Voice RMS normalization happens once per frame rather than once per sample.
+- Added: Bit-exact regression tests for full-scale samples, partial frames and the larger-input fallback.
 
 ## Stable
 - Improved: Contact synchronization, bounded command scheduling and connection testing between Gateway and Remote.
