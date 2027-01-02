@@ -1,6 +1,5 @@
 ## Experimental
-- Improved: Rust echo adaptation calculates only RMS rather than unused peak and clipping counts, with bit-exact meter parity tests.
-- Improved: Rust echo prediction skips unused reference power calculations while adaptation is frozen during double-talk.
+- Improved: Rust echo adaptation measures RMS only, and frozen adaptation skips unused reference power calculations; bit-exact regression coverage retained.
 - Improved: Fixed-size Rust voice jitter queue removes per-packet tree allocation and preserves adaptive playout and packet ordering.
 - Improved: Smaller verified Rust update engine and manual-only updater; PCL retains its independent voice, Bluetooth and call-safety features.
 - Improved: Rust voice echo processing traverses the ring directly and avoids unused level calculations when no aligned reference is available.
