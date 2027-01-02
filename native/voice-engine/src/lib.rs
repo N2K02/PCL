@@ -2,7 +2,7 @@
 //! The echo reference is optional and must already be time-aligned; this is
 //! not a substitute for a device-calibrated acoustic echo canceller.
 use opus_rs::{Application, OpusDecoder, OpusEncoder};
-use std::collections::BTreeMap;
+
 
 pub const SAMPLE_RATE: usize = 16_000;
 pub const FRAME_SAMPLES: usize = 320;
@@ -203,7 +203,11 @@ pub enum Playout { Wait, Packet(Packet), Missing(u32), Exhausted }
 /// consecutive underruns increases the prefill target, never stores unbounded
 /// audio and never replays a packet.
 pub struct JitterBuffer {
-    queue:BTreeMap<u32,Packet>,
+    // One allocation per session, no per-packet tree nodes. Every accepted
+    // sequence is within a window of MAX_QUEUED consecutive values, so its
+    // modulo slot is unique until that sequence is played or discarded.
+    queue:Box<[Option<Packet>;MAX_QUEUED]>,
+    queued:usize,
     next:u32,
     target:usize,
     warmup:usize,
@@ -213,27 +217,36 @@ pub struct JitterBuffer {
 }
 impl JitterBuffer {
     pub fn new(first_sequence:u32)->Self{
-        Self{queue:BTreeMap::new(),next:first_sequence,target:3,warmup:0,started:false,misses:0,stable:0}
+        Self{queue:Box::new(std::array::from_fn(|_|None)),queued:0,next:first_sequence,target:3,warmup:0,started:false,misses:0,stable:0}
     }
     pub fn push(&mut self,p:Packet)->bool{
         let Some(distance)=p.sequence.checked_sub(self.next) else{return false};
         if distance>=MAX_QUEUED as u32 {
-            if !self.started && self.queue.is_empty() {self.next=p.sequence;self.warmup=0;} else {return false}
+            if !self.started && self.queued==0 {self.next=p.sequence;self.warmup=0;} else {return false}
         }
-        if self.queue.len()>=MAX_QUEUED||self.queue.contains_key(&p.sequence){return false}
-        self.queue.insert(p.sequence,p);true
+        let slot=p.sequence as usize % MAX_QUEUED;
+        if self.queued>=MAX_QUEUED||self.queue[slot].is_some(){return false}
+        self.queue[slot]=Some(p);
+        self.queued+=1;
+        true
     }
     pub fn tick(&mut self)->Playout{
         if self.next==u32::MAX {return Playout::Exhausted}
         if !self.started {
-            if self.queue.is_empty(){return Playout::Wait}
+            if self.queued==0{return Playout::Wait}
             self.warmup+=1;
-            if self.queue.len()<self.target && self.warmup<self.target {return Playout::Wait}
+            if self.queued<self.target && self.warmup<self.target {return Playout::Wait}
             self.started=true;self.warmup=0;
         }
         let seq=self.next;
         self.next+=1;
-        if let Some(packet)=self.queue.remove(&seq) {
+        let slot=seq as usize % MAX_QUEUED;
+        // Only take the exact requested sequence, never a different packet.
+        let packet=if self.queue[slot].as_ref().is_some_and(|p|p.sequence==seq) {
+            self.queued-=1;
+            self.queue[slot].take()
+        } else {None};
+        if let Some(packet)=packet {
             self.misses=0;
             self.stable+=1;
             if self.stable>=250{self.target=self.target.saturating_sub(1).max(3);self.stable=0;}
@@ -249,7 +262,7 @@ impl JitterBuffer {
             Playout::Missing(seq)
         }
     }
-    pub fn queued(&self)->usize {self.queue.len()}
+    pub fn queued(&self)->usize {self.queued}
     pub fn target_frames(&self)->usize {self.target}
 }
 
@@ -349,6 +362,104 @@ impl JitterBuffer {
         assert!(levels(&pcm).peak<=1.0);
         assert!(Packet::from_bytes(1,&[]).is_err());
         assert!(Packet::from_bytes(1,&[0;MAX_PACKET+1]).is_err());
+    }
+    use std::collections::BTreeMap;
+    // Test-only original map implementation. Compare every admission and
+    // playout decision, including internal adaptation counters.
+    struct ReferenceJitter {
+        queue:BTreeMap<u32,Packet>,
+        next:u32,
+        target:usize,
+        warmup:usize,
+        started:bool,
+        misses:usize,
+        stable:usize,
+    }
+    impl ReferenceJitter {
+        pub fn new(first_sequence:u32)->Self{
+            Self{queue:BTreeMap::new(),next:first_sequence,target:3,warmup:0,started:false,misses:0,stable:0}
+        }
+        pub fn push(&mut self,p:Packet)->bool{
+            let Some(distance)=p.sequence.checked_sub(self.next) else{return false};
+            if distance>=MAX_QUEUED as u32 {
+                if !self.started && self.queue.is_empty() {self.next=p.sequence;self.warmup=0;} else {return false}
+            }
+            if self.queue.len()>=MAX_QUEUED||self.queue.contains_key(&p.sequence){return false}
+            self.queue.insert(p.sequence,p);true
+        }
+        pub fn tick(&mut self)->Playout{
+            if self.next==u32::MAX {return Playout::Exhausted}
+            if !self.started {
+                if self.queue.is_empty(){return Playout::Wait}
+                self.warmup+=1;
+                if self.queue.len()<self.target && self.warmup<self.target {return Playout::Wait}
+                self.started=true;self.warmup=0;
+            }
+            let seq=self.next;
+            self.next+=1;
+            if let Some(packet)=self.queue.remove(&seq) {
+                self.misses=0;
+                self.stable+=1;
+                if self.stable>=250{self.target=self.target.saturating_sub(1).max(3);self.stable=0;}
+                Playout::Packet(packet)
+            }
+            else {
+                self.stable=0;
+                self.misses+=1;
+                if self.misses>=2 {
+                    self.target=(self.target+1).min(6);
+                    self.started=false;self.warmup=0;self.misses=0;
+                }
+                Playout::Missing(seq)
+            }
+        }
+        pub fn queued(&self)->usize {self.queue.len()}
+        pub fn target_frames(&self)->usize {self.target}
+    }
+    
+        fn playout_key(p:Playout)->(u8,u32,Vec<u8>){
+        match p {
+            Playout::Wait=>(0,0,vec![]),
+            Playout::Packet(p)=>(1,p.sequence,p.bytes().to_vec()),
+            Playout::Missing(seq)=>(2,seq,vec![]),
+            Playout::Exhausted=>(3,0,vec![]),
+        }
+    }
+    #[test]fn fixed_slots_match_map_across_reordering_loss_and_exhaustion(){
+        let mut seed=31u64;
+        for first in [0,100,u32::MAX-30,u32::MAX] {
+            let mut a=JitterBuffer::new(first);
+            let mut b=ReferenceJitter::new(first);
+            for i in 0..6000 {
+                seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                if i%3==0 || seed%7==0 {
+                    assert_eq!(playout_key(a.tick()),playout_key(b.tick()));
+                } else {
+                    let offset=((seed>>32)%30) as i32-5;
+                    let seq=if offset<0 {a.next.saturating_sub((-offset) as u32)}
+                        else {a.next.saturating_add(offset as u32)};
+                    if let Ok(p)=Packet::from_bytes(seq,&[(seed>>24) as u8, (seed>>16) as u8]) {
+                        assert_eq!(a.push(p.clone()),b.push(p));
+                    }
+                }
+                assert_eq!(a.queued(),b.queued());
+                assert_eq!(a.target_frames(),b.target_frames());
+                assert_eq!((a.next,a.warmup,a.started,a.misses,a.stable),(b.next,b.warmup,b.started,b.misses,b.stable));
+                for p in a.queue.iter().flatten() {
+                    assert_eq!(b.queue.get(&p.sequence).map(Packet::bytes),Some(p.bytes()));
+                }
+            }
+        }
+    }
+    #[test]fn exhausted_sequence_never_wraps_or_replays_slot(){
+        let mut j=JitterBuffer::new(u32::MAX-1);
+        assert!(j.push(Packet::from_bytes(u32::MAX-1,&[8]).unwrap()));
+        assert!(matches!(j.tick(),Playout::Wait));
+        assert!(matches!(j.tick(),Playout::Wait));
+        assert!(matches!(j.tick(),Playout::Packet(p) if p.sequence==u32::MAX-1));
+        assert!(matches!(j.tick(),Playout::Exhausted));
+        assert!(!j.push(Packet::from_bytes(0,&[9]).unwrap()));
+        assert_eq!(j.queued(),0);
     }
     #[test]fn stable_playout_reduces_future_prefill_without_dropping_voice(){
         let mut j=JitterBuffer::new(0);
