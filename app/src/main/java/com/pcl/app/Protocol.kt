@@ -2,9 +2,6 @@ package com.pcl.app
 
 import android.os.Handler
 import android.os.Looper
-import java.io.BufferedOutputStream
-import java.io.DataOutputStream
-import java.io.OutputStream
 import java.util.UUID
 
 /**
@@ -15,8 +12,8 @@ import java.util.UUID
 object Protocol {
     val SERVICE_UUID: UUID = UUID.fromString("7a1e5d2c-3b4f-4c8a-9e61-2f5d8c0b9a41")
     const val SERVICE_NAME = "PCL"
-    const val TYPE_CMD = 1
-    const val MAX_FRAME = 64 * 1024
+    const val TYPE_CMD = WireFrame.TYPE_CMD
+    const val MAX_FRAME = WireFrame.MAX_FRAME
 
     /**
      * Bumped whenever the phones start exchanging new messages, and sent in HELLO so mismatched
@@ -36,6 +33,9 @@ object Protocol {
     const val CALL_STATE_REFRESH = "CALL_STATE_REFRESH"
     // Optional HELLO extension: only correlated query responses refresh ring liveness.
     const val CALL_STATE_REFRESH_ID = "CALL_STATE_REFRESH_ID"
+    const val LINK_PROBE = "LINK_PROBE_V1"
+    const val ADVANCED_CALLS = "ADVANCED_CALLS_V1"
+    const val LIVE_VOICE = "LIVE_VOICE_V1"
 }
 
 /**
@@ -47,13 +47,13 @@ object Commands {
     /** Sent by the Remote; handled only on the Gateway. */
     val GATEWAY_HANDLES = setOf(
         "ANSWER", "REJECT", "HANGUP", "DIAL", "DIAL_SIM", "CALL_LOG_ACK", "SYNC_CONTACTS", "CALL_STATE_QUERY",
-        "AUDIO_VOLUME", "AUDIO_STEP", "AUDIO_ROUTE", "AUDIO_QUERY", "AUDIO_MODE"
+        "AUDIO_VOLUME", "AUDIO_STEP", "AUDIO_ROUTE", "AUDIO_QUERY", "AUDIO_MODE", "LINK_PING", "LINK_PONG", "ADV_REQUEST", "VOICE_OFFER", "VOICE_GO", "VOICE_STOP", "VOICE_FRAME"
     )
 
     /** Sent by the Gateway; handled only on the Remote. */
     val REMOTE_HANDLES = setOf(
         "CALL", "CALL_LOGGED", "CALL_RESULT", "CONTACTS_HASH", "CONTACTS_BEGIN", "CONTACTS", "CONTACTS_END",
-        "CONTACTS_RESULT", "AUDIO_STATUS", "AUDIO_RESULT"
+        "CONTACTS_RESULT", "AUDIO_STATUS", "AUDIO_RESULT", "LINK_PING", "LINK_PONG", "ADV_STATE", "ADV_RESULT", "VOICE_READY", "VOICE_ACTIVE", "VOICE_STOP", "VOICE_FRAME"
     )
 }
 
@@ -71,23 +71,6 @@ internal object CallControlProtocol {
         "ANSWER", "DIAL", "DIAL_SIM" -> state == LinkService.CALL_OFFHOOK
         "REJECT", "HANGUP" -> state == LinkService.CALL_IDLE
         else -> false
-    }
-}
-
-class FrameWriter(stream: OutputStream) {
-    private val out = DataOutputStream(BufferedOutputStream(stream, 8192))
-
-    @Synchronized
-    fun writeCmd(cmd: String) {
-        val b = cmd.toByteArray(Charsets.UTF_8)
-        writeFrame(Protocol.TYPE_CMD, b, b.size)
-    }
-
-    private fun writeFrame(type: Int, b: ByteArray, len: Int) {
-        out.writeByte(type)
-        out.writeInt(len)
-        out.write(b, 0, len)
-        out.flush()
     }
 }
 

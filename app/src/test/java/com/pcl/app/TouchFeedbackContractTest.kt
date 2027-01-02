@@ -12,7 +12,11 @@ class TouchFeedbackContractTest {
     @Test fun theKeypadLeavesVibrationToTheTheme() {
         val calls = source("src/main/java/com/pcl/app/CallsScreen.kt")
         assertFalse(calls.contains("performHapticFeedback"))
-        assertTrue(source("src/main/java/com/pcl/app/MainActivity.kt").contains("N2K02Theme(content = content)"))
+        // The opt-in dashboard changes colors inside the same outer shared
+        // theme, whose touch-feedback provider must still wrap the content.
+        val main = source("src/main/java/com/pcl/app/MainActivity.kt")
+        assertTrue(Regex("""N2K02Theme\s*\{\s*N2K02DashboardTheme\(content\s*=\s*content\)\s*}""")
+            .containsMatchIn(main))
     }
 
     @Test fun theNumberItselfDoesNotVibrateWithoutDoingAnything() {

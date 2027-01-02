@@ -1,0 +1,16 @@
+[package]
+name = "app_native"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+pcl_secure_transport = { path = "secure-transport" }
+pcl_voice_engine = { path = "voice-engine" }
+
+[profile.release]
+panic = "unwind"
+lto = true
+codegen-units = 1

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PCL" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/n2k02_window_background</item>
+        <item name="android:statusBarColor">@color/n2k02_surface</item>
+        <item name="android:navigationBarColor">@color/n2k02_surface_container</item>
+        <item name="android:colorAccent">@color/n2k02_control_accent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <!-- Dark platform parent supplies light nav icons, including API 26. -->
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

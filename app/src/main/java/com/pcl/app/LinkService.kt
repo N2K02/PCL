@@ -105,8 +105,6 @@ class LinkService : Service() {
         private const val PHONE_STATE_RECHECK_MS = 500L
         /** Remote: a SIM call connecting this soon after this phone asked to dial is this phone's. */
         private const val DIAL_WINDOW_MS = 60_000L
-        /** Upper bound for a contact sync in characters; protects memory from a misbehaving peer. */
-        private const val MAX_CONTACT_CHARS = 8_000_000
 
         /** Restarts the link with the saved role and phone, if the user left it running. */
         fun startSaved(context: Context, reason: String) {
@@ -382,6 +380,10 @@ class LinkService : Service() {
     }
 
     private fun gatewaySetAudioRoute(route: String, requestId: String = "") {
+        if (liveVoice.busy()) {
+            send("AUDIO_RESULT", "ROUTE", "BUSY", requestId)
+            return
+        }
         if (!GatewayAudioRoutePolicy.valid(route)) {
             send("AUDIO_RESULT", "ROUTE", "INVALID", requestId)
             return
@@ -549,7 +551,14 @@ class LinkService : Service() {
     @Volatile private var serverSocket: BluetoothServerSocket? = null
     @Volatile private var writer: FrameWriter? = null
     private var worker: Thread? = null
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(128))
+    private val linkPolicy = LinkPolicy()
+    internal val liveVoice by lazy { LiveVoiceController(applicationContext,
+        owner = { writer?.takeIf { hasSecureLink() && it.peerSupportsLiveVoice && it.peerSupportsAdvancedCalls } },
+        gateway = { role == ROLE_GATEWAY },
+        snapshot = { if (role == ROLE_GATEWAY) GatewayInCallService.snapshot else advancedSnapshot() },
+        control = { w, parts -> sendFor(w, *parts) },
+        frame = { w, lease, packet -> sendVoiceFrame(w, lease, packet) }) }
     // Contacts and telecom providers can block for seconds on some OEMs. Do not
     // query them on the Bluetooth reader or the phone-state broadcast thread.
     private val contactsExecutor = Executors.newSingleThreadExecutor()
@@ -659,8 +668,6 @@ class LinkService : Service() {
     /** Remote: the current SIM call was answered or placed on the Gateway, so this phone stays quiet. */
     @Volatile var simCallOnGateway = false
         private set
-    private var contactBuf: StringBuilder? = null
-    private var expectedContactHash: String? = null
 
     val isActive: Boolean get() = running
 
@@ -678,6 +685,8 @@ class LinkService : Service() {
 
     override fun onDestroy() {
         shutdown()
+        liveVoice.destroy()
+        GatewayAudioAccess.release()
         io.shutdownNow()
         contactsExecutor.shutdownNow()
         phoneDataExecutor.shutdownNow()
@@ -865,14 +874,74 @@ class LinkService : Service() {
         }
     }
 
+    internal fun advancedSnapshot(): AdvancedSnapshot =
+        writer?.takeIf { hasSecureLink() && it.peerSupportsAdvancedCalls }?.advanced?.snapshot ?: AdvancedSnapshot(0,emptyList())
+
+    internal fun advancedStatus(): String = writer?.advanced?.status.orEmpty()
+    internal fun advancedBusy(): Boolean = writer?.advanced?.busy() == true
+
+    /** Only a matching secure socket can receive call-specific Telecom state. */
+    internal fun publishAdvancedCalls() {
+        trafficHandler.post { liveVoice.validate() }
+        val w = writer ?: return
+        if (role != ROLE_GATEWAY || !hasSecureLink() || !w.peerSupportsAdvancedCalls) return
+        val state = GatewayInCallService.snapshot
+        sendFor(w, "ADV_STATE", state.revision.toString(), state.wire())
+    }
+
+    internal fun requestAdvanced(id: Long, action: Int, digit: String) {
+        val w = writer ?: return
+        if (role != ROLE_REMOTE || !hasSecureLink() || !w.peerSupportsAdvancedCalls) return
+        val request = w.advanced.begin(id, action, digit) ?: return
+        sendFor(w, "ADV_REQUEST", request.sequence.toString(), request.revision.toString(),
+            request.id.toString(), request.action.toString(), request.digit)
+        trafficHandler.postDelayed({
+            if (writer === w && w.advanced.finish(request.sequence, "No confirmation from Gateway")) Hub.notifyUi()
+        }, 7_000L)
+        Hub.notifyUi()
+    }
+
+    fun hasSecureLink(): Boolean = connected && helloReceived && peerProtocol == Protocol.VERSION && writer?.secure == true
+
+    /** Explicit link round trip; it is not a test of cellular audio quality. */
+    fun canTestLink(): Boolean {
+        val w = writer ?: return false
+        return connected && helloReceived && peerProtocol == Protocol.VERSION &&
+            w.peerSupportsLinkProbe && !w.linkHealth.testing()
+    }
+
+    fun linkTestStatus(): String {
+        val w = writer
+        return when {
+            !connected || w == null -> "Not connected"
+            !helloReceived -> "Waiting for peer"
+            !w.peerSupportsLinkProbe -> "Update both phones to test the link"
+            else -> w.linkHealth.description()
+        }
+    }
+
+    fun testLink() {
+        val w = writer ?: return
+        if (!canTestLink() || writer !== w) return
+        val id = w.linkHealth.begin(SystemClock.elapsedRealtime()) ?: return
+        sendFor(w, "LINK_PING", id.toString())
+        trafficHandler.postDelayed({
+            if (writer === w && w.linkHealth.expire(id, SystemClock.elapsedRealtime())) Hub.notifyUi()
+        }, 5_000L)
+        Hub.notifyUi()
+    }
+
     /** Ask the Gateway to refresh the Remote's offline contact cache. */
     fun syncContacts() {
         if (role == ROLE_GATEWAY) {
             sendContacts()
-        } else if (!connected) {
-            Hub.log("Contact sync unavailable: Bluetooth is disconnected")
+        } else if (!connected || !helloReceived || peerProtocol != Protocol.VERSION) {
+            Hub.log("Contact sync unavailable: Bluetooth handshake is incomplete")
         } else {
-            send("SYNC_CONTACTS")
+            val w = writer ?: return
+            // A manual retry is still possible if a previous request never completed.
+            w.contactRequestGate.claim(w)
+            sendFor(w, "SYNC_CONTACTS")
             Hub.log("Requested contact sync from Gateway")
         }
     }
@@ -1013,8 +1082,7 @@ class LinkService : Service() {
                 else "Disconnected – retrying in ${waitMs / 1000}s…")
             try {
                 // Bluetooth coming back, or the other phone in reach, ends the wait at once.
-                retryDelayMs = if (retryWait.await(waitMs)) 3_000L
-                    else (retryDelayMs * 2).coerceAtMost(30_000L)
+                retryDelayMs = linkPolicy.nextDelay(retryDelayMs, retryWait.await(waitMs))
             } catch (e: InterruptedException) {
                 break
             }
@@ -1093,49 +1161,70 @@ class LinkService : Service() {
             return
         }
         socket = s
-        val w = FrameWriter(s.outputStream)
-        writer = w
+        var secure: SecureStreams? = null
+        var rawInput: java.io.InputStream? = null
         try {
+        withFrameWriter(openOutput = {
+            val peerAddress = deviceAddress ?: throw IOException("No paired phone selected")
+            val key = SecurePairingStore.load(this, peerAddress)
+            if (key == null) s.outputStream else {
+                val done = AtomicBoolean(false)
+                val deadline = Runnable { if (done.compareAndSet(false, true)) runCatching { s.close() } }
+                trafficHandler.postDelayed(deadline, 8_000L)
+                try {
+                    secure = SecureStreams.establish(s.inputStream, s.outputStream, key, role == ROLE_REMOTE)
+                    if (!done.compareAndSet(false, true) || !alive(gen) || socket !== s)
+                        throw IOException("Secure link handshake expired")
+                    rawInput = secure!!.input
+                    secure!!.output
+                } finally {
+                    key.fill(0)
+                    done.set(true)
+                    trafficHandler.removeCallbacks(deadline)
+                }
+            }
+        }, run = { w ->
+            // Opening the stream may outlive a replaced or stopped session.
+            if (!alive(gen) || socket !== s) return@withFrameWriter
+            // Reset peer authorization before publishing the writer to other threads.
+            helloReceived = false
+            peerProtocol = null
+            peerAppVersion = ""
+            peerRefreshesCallState = false
+            peerSupportsQueryIds = false
+            w.secure = secure != null
+            writer = w
             val peer = try {
                 s.remoteDevice.name ?: s.remoteDevice.address
             } catch (e: Exception) {
                 "peer"
             }
             setConn(true, "Connected to $peer")
-            helloReceived = false
-            peerProtocol = null
-            peerAppVersion = ""
-            peerRefreshesCallState = false
-            peerSupportsQueryIds = false
             clearPendingCall()
             // The Gateway's first CALL after a fresh Remote session is a snapshot,
             // not evidence of a newly started ringing or outgoing call. This also
             // protects process recreation where no disconnect callback ran.
             if (role == ROLE_REMOTE) CallHistory.onLinkLost()
             send("HELLO", role, Protocol.VERSION.toString(), appVersion,
-                Protocol.CALL_STATE_REFRESH, Protocol.CALL_STATE_REFRESH_ID)
-            if (role == ROLE_GATEWAY) {
-                sendCallState()
-                sendContactsFingerprint()
-            }
-            val input = DataInputStream(BufferedInputStream(s.inputStream, 16384))
+                Protocol.CALL_STATE_REFRESH, Protocol.CALL_STATE_REFRESH_ID, Protocol.LINK_PROBE, Protocol.ADVANCED_CALLS, Protocol.LIVE_VOICE)
+            // Wait for a compatible HELLO before sending any call/contact information.
+            val input = FrameReader(DataInputStream(BufferedInputStream(rawInput ?: s.inputStream, 16384)))
+            val contactSnapshot = ContactReceiveSnapshot()
             while (alive(gen) && connected && socket === s) {
-                val type = input.readUnsignedByte()
-                val len = input.readInt()
-                if (len < 0 || len > Protocol.MAX_FRAME) throw IOException("bad data from peer")
-                val data = ByteArray(len)
-                input.readFully(data)
+                input.read()
                 if (!alive(gen) || !connected || socket !== s) break
-                rxTotal.addAndGet(len.toLong() + 5L)
-                when (type) {
-                    Protocol.TYPE_CMD -> handleCommand(String(data, Charsets.UTF_8), w, gen)
+                rxTotal.addAndGet(input.length.toLong() + 5L)
+                when (input.type) {
+                    Protocol.TYPE_CMD -> handleCommand(input.command(), w, gen, contactSnapshot)
                 }
             }
-        } finally {
+        }) { w ->
             // Only the owner of the *current* session may clear live state.
             // An old reader can terminate after a new generation has connected.
-            if (writer === w) {
+            // Output setup can fail before a writer exists, so use socket ownership then.
+            if (ownsFrameSession(socket, s, writer, w, alive(gen))) {
                 writer = null
+                w?.let { old -> trafficHandler.post { GatewayInCallService.instance?.cancelRemote(old); liveVoice.disconnected(old) } }
                 if (socket === s) socket = null
                 connected = false
                 clearPendingAudioRequests()
@@ -1144,8 +1233,10 @@ class LinkService : Service() {
                 if (role == ROLE_GATEWAY) releaseGatewayAudioRoute()
                 gatewayAvailableAudioRoutes = emptySet()
                 gatewayAudioRoute = "UNKNOWN"
-                contactBuf = null
-                expectedContactHash = null
+                w?.let {
+                    it.contactSendGate.clear(it)
+                    it.contactRequestGate.clear(it)
+                }
                 helloReceived = false
                 peerSupportsQueryIds = false
                 if (role == ROLE_REMOTE) {
@@ -1166,6 +1257,9 @@ class LinkService : Service() {
                     simDialAt = 0L
                 }
             }
+        }
+        } finally {
+            secure?.close()
         }
     }
 
@@ -1256,7 +1350,10 @@ class LinkService : Service() {
             serverSocket?.close()
         } catch (e: Exception) {
         }
+        liveVoice.stop("Link stopped")
+        val oldWriter = writer
         closeSocket()
+        oldWriter?.let { old -> trafficHandler.post { GatewayInCallService.instance?.cancelRemote(old) } }
         worker?.interrupt()
         worker = null
         writer = null
@@ -1297,14 +1394,21 @@ class LinkService : Service() {
         Hub.log("Stopped")
     }
 
-    private fun send(vararg parts: String) {
+    private fun send(vararg parts: String) = sendFor(null, *parts)
+
+    private fun sendFor(expectedWriter: FrameWriter?, vararg parts: String) {
         val w = writer
+        if (expectedWriter != null && w !== expectedWriter) return
         if (w == null) {
             Hub.log("Not connected – command not sent")
             return
         }
+        val sessionSocket = socket
+        val isHello = parts.firstOrNull() == "HELLO"
+        if (!isHello && (!helloReceived || peerProtocol != Protocol.VERSION)) return
         val msg = parts.joinToString("|") { it.replace('|', '/') }
-        if (msg.toByteArray(Charsets.UTF_8).size > Protocol.MAX_FRAME) {
+        val payload = WireFrame.encode(msg)
+        if (payload == null) {
             // The peer would drop the whole link on an oversized frame.
             Hub.log("Not sent: ${parts.firstOrNull()} message is too large")
             return
@@ -1312,24 +1416,46 @@ class LinkService : Service() {
         try {
             io.execute {
                 // Never write commands to a replaced session's old socket.
-                if (writer !== w || !connected && !msg.startsWith("HELLO|")) return@execute
+                if (writer !== w || !connected && !isHello ||
+                    !isHello && (!helloReceived || peerProtocol != Protocol.VERSION)) return@execute
                 try {
-                    w.writeCmd(msg)
-                    txTotal.addAndGet(msg.toByteArray(Charsets.UTF_8).size.toLong() + 5L)
+                    txTotal.addAndGet(w.writeCmd(payload))
                 } catch (e: Exception) {
                     Hub.log("Send failed: ${e.javaClass.simpleName}")
                     // An old writer must not close the new Bluetooth session.
                     if (writer === w) closeSocket()
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: RejectedExecutionException) {
+            // Never silently drop a call command or write to the replacement socket.
+            // A saturated queue means this session cannot deliver ordered commands.
+            if (running && writer === w && socket === sessionSocket) {
+                Hub.log("Link write queue full; reconnecting")
+                runCatching { sessionSocket?.close() }
+            }
         }
     }
 
-    private fun handleCommand(msg: String, sessionWriter: FrameWriter, sessionGeneration: Int) {
+    /** One queued audio frame per socket, never block or fill the ordered call-control queue. */
+    private fun sendVoiceFrame(w: FrameWriter, lease: Long, packet: ByteArray) {
+        if (!liveVoice.owns(w, lease) || io.queue.isNotEmpty() || !w.voiceQueued.compareAndSet(false,true)) return
+        val payload = WireFrame.encode("VOICE_FRAME|$lease|" + Base64.encodeToString(packet, Base64.NO_WRAP))
+        if (payload == null) { w.voiceQueued.set(false); return }
+        try {
+            io.execute {
+                try {
+                    if (writer === w && connected && liveVoice.owns(w, lease)) txTotal.addAndGet(w.writeCmd(payload))
+                } catch (_: Exception) {
+                    if (writer === w) closeSocket()
+                } finally { w.voiceQueued.set(false) }
+            }
+        } catch (_: RejectedExecutionException) { w.voiceQueued.set(false) }
+    }
+
+    private fun handleCommand(msg: String, sessionWriter: FrameWriter, sessionGeneration: Int, contactSnapshot: ContactReceiveSnapshot) {
         // A previously blocked reader must never mutate the newly connected session.
         if (!running || !connected || writer !== sessionWriter || generation != sessionGeneration) return
-        val p = msg.split("|")
+        val p = WireFrame.commandParts(msg)
         val cmd = p[0]
         val arg1 = p.getOrElse(1) { "" }
         // Strict SIM-only allowlist; reject unsupported and wrong-role commands.
@@ -1361,10 +1487,67 @@ class LinkService : Service() {
                     Hub.log("Incompatible protocol; call commands disabled until both phones update")
                     return
                 }
+                sessionWriter.peerSupportsLinkProbe = p.getOrNull(6) == Protocol.LINK_PROBE
+                sessionWriter.peerSupportsAdvancedCalls = p.getOrNull(7) == Protocol.ADVANCED_CALLS
+                sessionWriter.peerSupportsLiveVoice = p.getOrNull(8) == Protocol.LIVE_VOICE
                 if (role == ROLE_GATEWAY) {
+                    sendCallState()
+                    sendContactsFingerprint()
+                    publishAdvancedCalls()
                     sendPendingSimEnrichment()
                     gatewayAudioStatus()
                 }
+            }
+            "VOICE_FRAME" -> {
+                if (sessionWriter.secure && sessionWriter.peerSupportsLiveVoice) liveVoice.receive(sessionWriter, p)
+            }
+            "VOICE_OFFER", "VOICE_READY", "VOICE_GO", "VOICE_ACTIVE", "VOICE_STOP" -> {
+                if (!sessionWriter.secure || !sessionWriter.peerSupportsLiveVoice) return
+                trafficHandler.post {
+                    if (writer === sessionWriter && generation == sessionGeneration && hasSecureLink())
+                        liveVoice.onControl(sessionWriter, p)
+                }
+            }
+            "ADV_STATE" -> {
+                if (!sessionWriter.secure || !sessionWriter.peerSupportsAdvancedCalls || p.size != 3) return
+                val state = AdvancedSnapshot.parse(arg1, p[2]) ?: return
+                if (sessionWriter.advanced.update(state)) { Hub.notifyUi(); trafficHandler.post { liveVoice.validate() } }
+            }
+            "ADV_RESULT" -> {
+                if (!sessionWriter.secure || !sessionWriter.peerSupportsAdvancedCalls || p.size != 3) return
+                val seq = arg1.toLongOrNull() ?: return
+                val outcome = p[2].take(80)
+                if (sessionWriter.advanced.finish(seq,outcome)) Hub.notifyUi()
+            }
+            "ADV_REQUEST" -> {
+                if (!sessionWriter.secure || !sessionWriter.peerSupportsAdvancedCalls || p.size != 6) return
+                val seq = arg1.toLongOrNull()?.takeIf { it > 0 } ?: return
+                val revision = p[2].toLongOrNull()?.takeIf { it > 0 } ?: return
+                val id = p[3].toLongOrNull()?.takeIf { it > 0 } ?: return
+                val action = p[4].toIntOrNull()?.takeIf { it in setOf(1,2,4,8,16,32,64) } ?: return
+                val digit = p[5]
+                if (if (action == AdvancedCallPolicy.DTMF) !AdvancedCallPolicy.digit(digit) else digit.isNotEmpty()) return
+                if (!sessionWriter.advanced.accept(seq)) return
+                trafficHandler.post {
+                    if (!running || writer !== sessionWriter || generation != sessionGeneration || !hasSecureLink()) return@post
+                    val bridge = GatewayInCallService.instance
+                    if (bridge == null || !GatewayInCallService.isDefault(this)) {
+                        sendFor(sessionWriter,"ADV_RESULT",seq.toString(),"Gateway dialer authorization required")
+                    } else bridge.executeRemote(sessionWriter,revision,id,action,digit) { outcome ->
+                        sendFor(sessionWriter,"ADV_RESULT",seq.toString(),outcome)
+                    }
+                }
+            }
+            "LINK_PING" -> {
+                if (!sessionWriter.peerSupportsLinkProbe || p.size != 2) return
+                val id = arg1.toLongOrNull() ?: return
+                if (sessionWriter.linkHealth.allowReply(id, SystemClock.elapsedRealtime()))
+                    sendFor(sessionWriter, "LINK_PONG", id.toString())
+            }
+            "LINK_PONG" -> {
+                if (!sessionWriter.peerSupportsLinkProbe || p.size != 2) return
+                val id = arg1.toLongOrNull() ?: return
+                if (sessionWriter.linkHealth.complete(id, SystemClock.elapsedRealtime())) Hub.notifyUi()
             }
             // gateway -> remote
             "CALL" -> {
@@ -1576,30 +1759,26 @@ class LinkService : Service() {
             }
             // contacts: gateway -> remote
             "CONTACTS_HASH" -> {
-                expectedContactHash = arg1.takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) }
+                if (!contactSnapshot.offer(arg1)) return
                 val have = Prefs.of(this).getString(Prefs.CONTACTS_HASH, null)
-                if (have == arg1) {
+                if (have.equals(arg1, ignoreCase = true)) {
                     Hub.log("Contacts are up to date with the Gateway")
-                } else {
-                    send("SYNC_CONTACTS")
+                } else if (sessionWriter.contactRequestGate.claim(sessionWriter) != null) {
+                    sendFor(sessionWriter, "SYNC_CONTACTS")
                     Hub.log("Gateway contacts changed; syncing ${p.getOrElse(2) { "" }} contacts")
                 }
             }
-            "CONTACTS_BEGIN" -> contactBuf = StringBuilder()
+            "CONTACTS_BEGIN" -> {
+                sessionWriter.contactRequestGate.claim(sessionWriter)
+                contactSnapshot.begin()
+            }
             "CONTACTS" -> {
-                val buf = contactBuf
-                val chunk = msg.substringAfter('|')
-                if (buf != null && buf.length + chunk.length > MAX_CONTACT_CHARS) {
-                    contactBuf = null
-                    Hub.log("Contact sync stopped: the list is too large")
-                } else {
-                    buf?.append(chunk)
-                }
+                val chunk = if (p.size > 1) arg1 else msg
+                if (!contactSnapshot.append(chunk)) Hub.log("Contact sync stopped: the list is too large")
             }
             "CONTACTS_END" -> {
-                val data = contactBuf?.toString()
-                contactBuf = null
-                val expectedHash = expectedContactHash
+                val (data, expectedHash) = contactSnapshot.end()
+                sessionWriter.contactRequestGate.clear(sessionWriter)
                 if (data == null) {
                     Hub.log("Contact synchronization incomplete; existing contacts retained")
                 } else if (expectedHash == null) {
@@ -1610,7 +1789,7 @@ class LinkService : Service() {
                     // books. Never block the socket reader while persisting contacts.
                     try {
                         contactsExecutor.execute {
-                            if (!running || generation != session || role != ROLE_REMOTE) return@execute
+                            if (!running || generation != session || role != ROLE_REMOTE || writer !== sessionWriter || !connected) return@execute
                             val hash = ContactStore.fingerprint(data)
                             if (!hash.equals(expectedHash, ignoreCase = true)) {
                                 Hub.log("Contact synchronization checksum mismatch; existing contacts retained")
@@ -1618,7 +1797,7 @@ class LinkService : Service() {
                                 // Commit the fingerprint only after the full contact file.
                                 if (Prefs.of(this).edit().putString(Prefs.CONTACTS_HASH, hash).commit()) {
                                     Hub.contactsVersion++
-                                    Hub.log("Received ${ContactStore.parse(data).size} contacts from gateway")
+                                    Hub.log("Received ${ContactPayload.count(data)} contacts from gateway")
                                 } else {
                                     Hub.log("Contact snapshot saved; fingerprint update deferred")
                                 }
@@ -1632,7 +1811,10 @@ class LinkService : Service() {
             "CONTACTS_RESULT" -> {
                 val detail = p.drop(2).joinToString("|")
                 if (arg1 == "OK") Hub.log("Gateway contact sync completed: $detail contacts sent")
-                else Hub.log("Contact sync failed: $detail")
+                else {
+                    sessionWriter.contactRequestGate.clear(sessionWriter)
+                    Hub.log("Contact sync failed: $detail")
+                }
             }
             else -> Hub.log("Unknown command: $cmd")
         }
@@ -2461,9 +2643,10 @@ class LinkService : Service() {
         try {
             contactsExecutor.execute {
                 val list = ContactStore.readDevice(this)
-                val data = ContactStore.toChunks(list).joinToString("")
-                if (running && gen == generation && writer === w) {
-                    send("CONTACTS_HASH", ContactStore.fingerprint(data), list.size.toString())
+                val chunks = ContactStore.toChunks(list)
+                if (running && gen == generation && writer === w && !w.contactSendGate.busy(w)) {
+                    if (chunks == null) sendFor(w, "CONTACTS_RESULT", "FAILED", "Contact snapshot exceeds protocol limit")
+                    else sendFor(w, "CONTACTS_HASH", ContactPayload.fingerprint(chunks), list.size.toString())
                 }
             }
         } catch (_: RejectedExecutionException) { /* Quitting. */ }
@@ -2472,47 +2655,59 @@ class LinkService : Service() {
     /** Gateway: send the full contact list (on request from the Remote). */
     private fun sendContacts() {
         val w = writer
-        if (w == null || !connected) {
-            Hub.log("Contact sync unavailable: Bluetooth is disconnected")
+        if (w == null || !connected || !helloReceived || peerProtocol != Protocol.VERSION) {
+            Hub.log("Contact sync unavailable: Bluetooth handshake is incomplete")
             return
         }
         if (!has(Manifest.permission.READ_CONTACTS)) {
-            send("CONTACTS_RESULT", "FAILED", "Contacts permission is not granted on Gateway")
+            sendFor(w, "CONTACTS_RESULT", "FAILED", "Contacts permission is not granted on Gateway")
             return
         }
         val gen = generation
+        val lease = w.contactSendGate.claim(w) ?: return
         try {
             contactsExecutor.execute {
                 val list = ContactStore.readDevice(this)
-                val frames = listOf("CONTACTS_BEGIN") +
-                    ContactStore.toChunks(list).map { "CONTACTS|$it" } +
-                    listOf("CONTACTS_END", "CONTACTS_RESULT|OK|${list.size}")
-                if (!running || gen != generation || writer !== w) return@execute
+                val frames = ContactStore.toChunks(list)?.let { ContactPayload.frames(it, list.size) }
+                if (!running || gen != generation || writer !== w || !w.contactSendGate.owns(lease)) {
+                    w.contactSendGate.finish(lease)
+                    return@execute
+                }
+                if (frames == null) {
+                    w.contactSendGate.finish(lease)
+                    sendFor(w, "CONTACTS_RESULT", "FAILED", "Contact snapshot exceeds protocol limit")
+                    return@execute
+                }
                 // Yield the serial writer after two frames; urgent ANSWER, REJECT,
                 // HANGUP and DIAL requests can be queued between contact batches.
-                val cursor = frames.iterator()
+                val cursor = ContactFrameCursor(frames)
                 val sender = object : Runnable {
                     override fun run() {
-                        if (!running || gen != generation || writer !== w) return
+                        if (!running || gen != generation || writer !== w || !w.contactSendGate.owns(lease)) {
+                            w.contactSendGate.finish(lease)
+                            return
+                        }
                         try {
-                            repeat(2) {
-                                if (!cursor.hasNext()) return@repeat
-                                val frame = cursor.next()
-                                w.writeCmd(frame)
-                                txTotal.addAndGet(frame.toByteArray(Charsets.UTF_8).size.toLong() + 5L)
-                            }
+                            cursor.writeBatch(linkPolicy.batchSize(io.queue.size)) { frame -> txTotal.addAndGet(w.writeCmd(frame)) }
                             if (cursor.hasNext()) io.execute(this)
-                            else Hub.log("Sent ${list.size} contacts to Remote")
+                            else {
+                                w.contactSendGate.finish(lease)
+                                Hub.log("Sent ${list.size} contacts to Remote")
+                            }
                         } catch (e: Exception) {
+                            w.contactSendGate.finish(lease)
                             Hub.log("Contact sync failed: ${e.javaClass.simpleName}")
                             if (writer === w) closeSocket()
                         }
                     }
                 }
                 try { io.execute(sender) }
-                catch (_: RejectedExecutionException) { /* Quitting. */ }
+                catch (_: RejectedExecutionException) {
+                    w.contactSendGate.finish(lease)
+                    sendFor(w, "CONTACTS_RESULT", "FAILED", "Link busy; retry contact sync")
+                }
             }
-        } catch (_: RejectedExecutionException) { /* Quitting. */ }
+        } catch (_: RejectedExecutionException) { w.contactSendGate.finish(lease) /* Quitting. */ }
     }
 
     // ---------------------------------------------------------------- notifications

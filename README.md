@@ -4,7 +4,7 @@
 
 **Keep your SIM in one Android phone and handle its calls from a second Android phone nearby.**
 
-The phone with the SIM is the **Gateway**. The phone you hold is the **Remote**. Over Bluetooth, the Remote handles SIM calls on the Gateway: incoming calls, dialing, answer, decline and hang up. Calls and their audio stay on the Gateway. The Remote needs no SIM or internet. Third-party calling and notification mirroring are not supported.
+The phone with the SIM is the **Gateway**. The phone you hold is the **Remote**. Over Bluetooth, the Remote handles SIM calls on the Gateway: incoming calls, dialing, answer, decline and hang up. Calls stay on the Gateway. Audio stays there by default; the experimental, explicitly authorized live-audio option described below can redirect it. The Remote needs no SIM or internet. Third-party calling and notification mirroring are not supported.
 
 **[⬇ Download the latest APK](https://github.com/N2K02/PCL/releases/latest)** · [All releases](https://github.com/N2K02/PCL/releases)
 
@@ -28,7 +28,7 @@ Install the same app on both phones and pick a role on each.
 └─────────────────────────┘  No SIM or internet.      
 ```
 
-The Bluetooth link carries SIM call state, contacts and commands. It does **not** carry call audio or internet, or copy app accounts. You hear and speak through the Gateway's earpiece, loudspeaker or a Bluetooth headset connected to it. No PCL server is involved.
+The Bluetooth link carries SIM call state, contacts and commands. It does **not** carry internet or copy app accounts. Ordinary call control carries no audio. The experimental live-audio option requires a separate permission and consent flow. You hear and speak through the Gateway's earpiece, loudspeaker or a Bluetooth headset connected to it. No PCL server is involved.
 
 ## Setup
 
@@ -43,7 +43,7 @@ The Bluetooth link carries SIM call state, contacts and commands. It does **not*
 
 While the link is on, PCL tries to restart by itself after the phone reboots, after an update, or if Android stops it. **Stop** or **Quit** turns that off until you press Start again.
 
-PCL needs Android 8.0 or newer. It never needs the microphone.
+PCL needs Android 8.0 or newer. Ordinary call control never needs microphone access. The optional foreground microphone test and experimental live audio request it only on demand.
 
 ## Features
 
@@ -67,7 +67,7 @@ The Remote has a **Calls** tab next to Home, laid out like a phone's dialer:
 - Tap a call in **Recents** to reveal Favourite, Edit, Copy, Share, Delete and verified SIM-selection actions; the phone icon calls immediately. Tap a person in **Contacts** for Favourite and Edit.
 - While a SIM call rings or is connected, the top of the tab shows it with **Answer / Decline** or **Hang up** and a call timer. Tapping a call notification opens this tab, and on a locked Remote a ringing call opens it straight away.
 
-Android only lets the phone's own dialer send keypad tones into a call, so PCL can't press keys in a menu ("press 1") on the Gateway's call.
+With PCL authorized as the Gateway’s default phone app, the authenticated Remote can use per-call DTMF, hold, resume, swap and conference controls when Android exposes the relevant capabilities.
 
 ## Internet
 
@@ -106,3 +106,66 @@ Pushes to `main` that change the app build an APK and publish it as a GitHub rel
 - **Latest APK:** [GitHub Releases — latest](https://github.com/N2K02/PCL/releases/latest)
 - **All releases:** [GitHub Releases](https://github.com/N2K02/PCL/releases)
 - **Source and issues:** [github.com/N2K02/PCL](https://github.com/N2K02/PCL)
+
+### Bounded native contact parsing
+The existing app-owned Rust library scans ASCII UTF-16 contact snapshots and
+returns checked row offsets. The managed code alone builds and trims Contact
+objects. Non-ASCII, oversized or unsupported input uses the original Kotlin
+parser; no wire format, checksum, Bluetooth session ownership, call ordering,
+contact permission, or persistent storage changes. Native scanning is capped at
+100,000 rows and the existing 8-million-character limit, with no retained JNI
+references or contact logging. Synthetic host parity and signed-emulator JNI
+checks exercise the path; real Gateway/Remote hardware remains a device test.
+
+### Native dialpad search
+The existing dialpad lookup now delegates T9 prefix/word and numeric substring
+matching, ordered name-first selection and canonical-digit deduplication to the
+app-owned Rust core. Kotlin preserves the original Unicode normalization and
+digit extraction; a bounded read-only direct-buffer index contains canonical
+digits only, is constructed with contact loading off the UI thread, belongs
+to that list snapshot, and is never persisted or logged. A newer contact refresh
+cannot be replaced by an older index build. Small, oversized, unavailable or
+invalid native inputs use the managed path with identical ordering. Signed
+release instrumentation invokes the same production search class on synthetic
+contacts, plus malformed-buffer and seeded parity tests.
+
+### Native outbound contact snapshots
+Large ASCII contact lists now use the existing app-owned Rust module to
+sanitize and assemble bounded snapshot chunks in a batch, preserving the
+exact TSV format, original chunk thresholds, outgoing SHA-256, framing and
+two-frame urgent call-control yield. Non-ASCII, small or unsupported input
+uses the unchanged Kotlin serializer. No contact data is retained by native
+code. Synthetic 30k-contact host trial measured median assembly wall/CPU
+around 2.29/2.29 ms before vs 1.54/1.54 ms after and Java allocations
+7.93→5.53 MB; not a physical Bluetooth throughput or battery claim.
+
+### Rust contact receive and call-session safeguards
+The native domain core now decides contact receive lifecycle/length limits and
+validates the exact hash format, local ring deadlines/correlated heartbeat
+extensions, and disconnect suppression. Kotlin retains socket/lease identity,
+actual hash and SHA-256 verification, address-book atomic storage, Android
+telephony permissions, real commands and Bluetooth. No contact contents cross
+the state-reducer JNI boundary. Synthetic parity tests and actual signed target
+instrumentation exercise stale heartbeat, oversized receive and reconnection
+states. Unused Compose preview tooling declarations removed, with runtime UI
+libraries retained. Equivalent 10,000 synthetic receive/ring sessions measured
+managed→native median wall 3.89→1.84ms, CPU 3.88→1.84ms and JVM allocated bytes
+13.93→3.61MB; not a real call latency or device battery claim.
+
+### Optional application-layer Bluetooth encryption (experimental)
+
+With both phones updated, stop both links, select the paired peer on each Home screen, generate a random pairing key on one phone and enter that exact key on the other. Transfer the key privately; it is a 32-byte random secret, not a password or PIN. Start both links. The Home card reports when the authenticated Rust Noise transport is active. This uses Noise NNpsk0 (X25519, ChaCha20-Poly1305, BLAKE2s) and a fresh session per connection above secure RFCOMM. The key is stored per selected peer, wrapped by Android Keystore. When configured, handshake or record authentication failure closes the link; there is no automatic downgrade. Explicitly removing the extra encryption on both devices returns to standard secure RFCOMM. No QR camera permission, internet service, or cellular audio capture is added.
+
+### Local audio diagnostics (experimental)
+
+Home provides a two-second microphone level and Rust codec test, and a short synthesized Rust/Opus output test on the existing media route. No microphone samples are stored, played back or transmitted. Tests stop when the activity leaves the foreground or a call/communication session begins. They do not capture cellular-call PCM or imply that two-way SIM audio is supported on the device.
+
+### Advanced SIM call controls (experimental)
+
+On the Gateway, stop the link, select Authorize advanced controls and explicitly approve PCL as Android's default phone app. PCL provides local incoming and ongoing phone screens independently of the Bluetooth service. Enable secure pairing on both phones before starting the link. The Remote Calls page shows actual per-call states and capabilities, including hold, resume, swap, conference and DTMF when supported. Actions are bound to the current call snapshot and real Telecom call objects; state-changing requests wait for confirmation rather than claiming success from a void API. DTMF requests use a bounded tone duration. Emergency or unverified non-SIM calls remain local. Restore the original phone app in Android default apps when desired. Cellular PCM access is separate from the dialer role and is not granted by this authorization.
+
+## Experimental advanced calling and live audio
+
+Advanced call control requires secure PCL pairing and the optional Gateway default-phone-app role. Telecom and carrier capabilities determine available buttons. DTMF sends one bounded tone per tap. Emergency calls stay local.
+
+Live audio is an opt-in experiment, not a universal Android feature. The Gateway must run Android 13 or newer with explicitly authorized Shizuku started via ADB/wireless debugging and working PSTN call interception and redirection system APIs. PCL checks shell permissions, the system feature, and audio endpoints before redirecting; unsupported devices retain normal Gateway audio. The Remote must grant microphone access. Keep the Gateway in-call screen and Remote app visible. On the Gateway, check cellular audio access and allow remote audio for the current call; then tap Start live audio on the Remote. Consent is bound to that encrypted link and call, expires after 60 seconds and is consumed by one offer. The audio path uses Rust Opus, bounded jitter buffering, packet loss concealment and authenticated encrypted transport. PCL does not save audio. Stop, call changes, permission or endpoint loss, leaving the foreground and link loss end the stream and relinquish its audio mode. Do not rely on experimental live audio until tested on your two phones. Ordinary calling and manual-only updates remain available without Shizuku.

@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.n2k02.theme.N2K02Theme
+import dev.n2k02.theme.N2K02DashboardTheme
 
 /** Minimal call-only lock-screen surface. Never exposes Recents, Contacts or Settings. */
 class IncomingCallActivity : ComponentActivity() {
@@ -79,9 +80,11 @@ class IncomingCallActivity : ComponentActivity() {
         caller = Hub.service?.display().orEmpty()
         setContent {
             N2K02Theme {
-                IncomingCallScreen(caller, enabled = !submitted,
-                    onDecline = { submit { Hub.service?.rejectForCall(presentedToken) } },
-                    onAnswer = { submit { Hub.service?.answerForCall(presentedToken) } })
+                N2K02DashboardTheme {
+                    IncomingCallScreen(caller, enabled = !submitted,
+                        onDecline = { submit { Hub.service?.rejectForCall(presentedToken) } },
+                        onAnswer = { submit { Hub.service?.answerForCall(presentedToken) } })
+                }
             }
         }
     }
@@ -116,7 +119,7 @@ class IncomingCallActivity : ComponentActivity() {
 
 @Composable
 internal fun IncomingCallScreen(caller: String, enabled: Boolean, onDecline: () -> Unit, onAnswer: () -> Unit) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -140,7 +143,7 @@ internal fun IncomingCallScreen(caller: String, enabled: Boolean, onDecline: () 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 CallButton("Decline", Icons.Default.CallEnd, MaterialTheme.colorScheme.error,
                     MaterialTheme.colorScheme.onError, enabled, onDecline)
-                CallButton("Answer", Icons.Default.Call, Color(0xFF1E8E3E), Color.White, enabled, onAnswer)
+                CallButton("Answer", Icons.Default.Call, CallGreen, Color.White, enabled, onAnswer)
             }
         }
     }
